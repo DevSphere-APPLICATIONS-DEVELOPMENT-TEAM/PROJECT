@@ -94,8 +94,7 @@ const submitApplication = async (req, res) => {
       !vehicleColor?.trim() ||
       !plateNumber?.trim() ||
       !licenseNumber?.trim() ||
-      !licencePhoto ||
-      !stickerPhoto
+      !licencePhoto
     ) {
       return res.status(400).json({
         message: "Please complete all driver information and upload both photos.",
