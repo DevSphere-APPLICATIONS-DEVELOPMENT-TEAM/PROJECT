@@ -58,6 +58,13 @@ const rideSchema = new mongoose.Schema(
       default: 'pending',
     },
 
+    // Driver's progress on the day of the trip (SCRUM-27)
+    tripStatus: {
+      type: String,
+      enum: ['not_started', 'en_route', 'arrived', 'completed'],
+      default: 'not_started',
+    },
+
     adminRemarks: {
       type: String,
       default: '',

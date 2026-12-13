@@ -144,7 +144,15 @@ const getApprovedRides = async (req, res) => {
       .trim();
     const destinationQuery = (req.query.destination ?? '').toString().trim();
 
-    const filter = { status: 'approved' };
+    // Completed trips stay visible for 1 hour so passengers see the final status
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+
+    const filter = {
+      $or: [
+        { status: 'approved' },
+        { status: 'completed', updatedAt: { $gte: oneHourAgo } },
+      ],
+    };
 
     if (pickupQuery) {
       filter.pickup = { $regex: escapeRegex(pickupQuery), $options: 'i' };
@@ -264,7 +272,64 @@ const cancelRide = async (req, res) => {
   }
 };
 
+// Allowed order: not_started -> en_route -> arrived -> completed
+const NEXT_TRIP_STATUS = {
+  not_started: 'en_route',
+  en_route: 'arrived',
+  arrived: 'completed',
+};
+
+// Driver updates the trip status of their own ride
+const updateTripStatus = async (req, res) => {
+  try {
+    const { tripStatus } = req.body;
+
+    const ride = await Ride.findOne({
+      _id: req.params.id,
+      driverId: req.user.id,
+    });
+
+    if (!ride) {
+      return res.status(404).json({
+        message: 'Ride not found.',
+      });
+    }
+
+    if (ride.status !== 'approved') {
+      return res.status(400).json({
+        message: 'This ride can no longer be updated.',
+      });
+    }
+
+    const current = ride.tripStatus || 'not_started';
+
+    if (NEXT_TRIP_STATUS[current] !== tripStatus) {
+      return res.status(400).json({
+        message: 'Invalid trip status change.',
+      });
+    }
+
+    ride.tripStatus = tripStatus;
+
+    if (tripStatus === 'completed') {
+      ride.status = 'completed';
+    }
+
+    await ride.save();
+
+    res.status(200).json({
+      message: 'Trip status updated.',
+      ride,
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: error.message,
+    });
+  }
+};
+
 module.exports = {
+  updateTripStatus,
   publishRide,
   getApprovedRides,
   getRideDetails,

@@ -288,6 +288,14 @@ export default function PublishRide() {
           </View>
         </View>
 
+        <TouchableOpacity
+          onPress={() => router.push("/my-trips" as any)}
+        >
+          <Text style={styles.myTripsLink}>
+            My Trips: update trip status ›
+          </Text>
+        </TouchableOpacity>
+
         <Text style={styles.sectionTitle}>Route Information</Text>
 
         <LocationSearch
@@ -535,6 +543,13 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: "#666",
     marginTop: 2,
+  },
+
+  myTripsLink: {
+    color: "#FF781F",
+    fontSize: 13,
+    fontWeight: "bold",
+    marginBottom: 10,
   },
 
   sectionTitle: {

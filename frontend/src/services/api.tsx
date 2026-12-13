@@ -2,6 +2,7 @@
 import { API_URL } from "../constants/api";
 
 export type ApprovedRide = {
+  tripStatus?: string;
   _id: string;
   pickup: string;
   destination: string;
