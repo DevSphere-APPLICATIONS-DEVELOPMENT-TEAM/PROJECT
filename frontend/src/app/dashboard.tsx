@@ -52,10 +52,26 @@ export default function HomeScreen() {
     }
   }, []);
 
+  // Quietly refresh so trip status changes appear without a loading spinner
+  const refreshRides = useCallback(async () => {
+    try {
+      const token = await AsyncStorage.getItem("token");
+      if (!token) return;
+
+      const data = await getApprovedRides(token);
+      setRides(data.rides || []);
+      setError("");
+    } catch (err) {
+      console.log("Refresh rides error:", err);
+    }
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       fetchRides();
-    }, [fetchRides])
+      const timer = setInterval(refreshRides, 5000);
+      return () => clearInterval(timer);
+    }, [fetchRides, refreshRides])
   );
 
   return (

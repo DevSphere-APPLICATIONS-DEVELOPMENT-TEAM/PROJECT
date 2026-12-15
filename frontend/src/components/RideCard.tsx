@@ -12,6 +12,13 @@ interface RideCardProps {
   ride: ApprovedRide;
 }
 
+const TRIP_LABELS: Record<string, string> = {
+  not_started: "Available",
+  en_route: "En Route",
+  arrived: "Arrived",
+  completed: "Completed",
+};
+
 /** Displays an approved ride summary card matching the Campus Ride layout. */
 export default function RideCard({ ride }: RideCardProps) {
   const router = useRouter();
@@ -23,7 +30,9 @@ export default function RideCard({ ride }: RideCardProps) {
         <DriverProfileCard rideId={ride._id} driver={ride.driverId} />
 
         <View style={styles.availableBadge}>
-          <Text style={styles.availableText}>Available</Text>
+          <Text style={styles.availableText}>
+            {TRIP_LABELS[ride.tripStatus || "not_started"]}
+          </Text>
         </View>
       </View>
 

@@ -10,6 +10,7 @@ const {
   getRideDetails,
   getMyRides,
   cancelRide,
+  updateTripStatus,
 } = require('../controllers/rideController');
 
 // Publish a ride
@@ -25,5 +26,8 @@ router.get('/my-rides', authMiddleware, getMyRides);
 router.get('/:id', authMiddleware, getRideDetails);
 
 router.put('/:id/cancel', authMiddleware, cancelRide);
+
+// Driver updates trip status
+router.put('/:id/trip-status', authMiddleware, updateTripStatus);
 
 module.exports = router;

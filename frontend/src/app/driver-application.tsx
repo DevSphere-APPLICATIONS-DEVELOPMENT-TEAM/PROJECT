@@ -101,7 +101,7 @@ export default function DriverApplication() {
       if (!token) return;
 
       const response = await fetch(
-        `${API_URL}/api/drivers/my-application`,
+        `${API_URL}/drivers/my-application`,
         {
           method: "GET",
           headers: {
@@ -213,7 +213,7 @@ export default function DriverApplication() {
         return;
       }
 
-      const response = await fetch(`${API_URL}/api/drivers/apply`, {
+      const response = await fetch(`${API_URL}/drivers/apply`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
