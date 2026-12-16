@@ -12,12 +12,12 @@ type Tab = {
   label: string;
   icon: string;
   route?: string; 
-  soonName?: string; 
+  soonName?: string;
 };
 
 const TABS: Tab[] = [
   { key: "home", label: "Home", icon: "⌂", route: "/dashboard" },
-  { key: "activity", label: "Activity", icon: "◷", soonName: "Search" },
+  { key: "activity", label: "Activity", icon: "◷", route: "/activity" },
   { key: "publish", label: "Publish", icon: "＋", route: "/publish-ride" },
   { key: "messages", label: "Messages", icon: "✉", soonName: "Messages" },
   { key: "profile", label: "Profile", icon: "☻", route: "/profile" },

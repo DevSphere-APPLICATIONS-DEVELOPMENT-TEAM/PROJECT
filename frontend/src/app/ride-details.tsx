@@ -8,6 +8,8 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  TouchableOpacity,
+  Platform,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -28,6 +30,7 @@ type RideDetails = {
   seats: number;
   cost: number;
   driverId: {
+    _id?: string;
     name: string;
     matricNumber: string;
     gender: string;
@@ -49,6 +52,9 @@ export default function RideDetailsScreen() {
   const [vehicle, setVehicle] = useState<DriverApplication | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [bookingLoading, setBookingLoading] = useState(false);
+  const [isBooked, setIsBooked] = useState(false);
+  const [isOwnRide, setIsOwnRide] = useState(false);
 
   useEffect(() => {
     const fetchRideDetails = async () => {
@@ -76,6 +82,23 @@ export default function RideDetailsScreen() {
 
         setRide(data.ride);
         setVehicle(data.driverApplication);
+
+        const storedUser = await AsyncStorage.getItem("user");
+        if (storedUser) {
+          const user = JSON.parse(storedUser);
+          setIsOwnRide(
+            String(data.ride.driverId?._id) === String(user._id || user.id)
+          );
+        }
+
+        const bookingResponse = await fetch(
+          `${API_URL}/rides/${rideId}/my-booking`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+        if (bookingResponse.ok) {
+          const bookingData = await bookingResponse.json();
+          setIsBooked(Boolean(bookingData.booking));
+        }
       } catch (err) {
         setError(
           err instanceof Error
@@ -119,6 +142,46 @@ export default function RideDetailsScreen() {
   }
 
   const driver = ride.driverId;
+
+  const handleBookRide = async () => {
+    if (isBooked) {
+      router.push("/activity" as any);
+      return;
+    }
+
+    try {
+      setBookingLoading(true);
+      const token = await AsyncStorage.getItem("token");
+      if (!token) throw new Error("Please log in again.");
+
+      const response = await fetch(`${API_URL}/rides/${ride._id}/book`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+      });
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to book this ride.");
+      }
+
+      setIsBooked(true);
+      setRide((current) =>
+        current ? { ...current, seats: Math.max(0, current.seats - 1) } : current
+      );
+      const message = "Your booking is saved. You can view or cancel it in Activity.";
+      if (Platform.OS === "web") window.alert(message);
+      else Alert.alert("Ride booked", message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unable to book this ride.";
+      if (Platform.OS === "web") window.alert(message);
+      else Alert.alert("Booking failed", message);
+    } finally {
+      setBookingLoading(false);
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -265,6 +328,29 @@ export default function RideDetailsScreen() {
           Please check the driver and ride information before proceeding.
         </Text>
       </ScrollView>
+
+      {!isOwnRide && (
+        <View style={styles.bookingFooter}>
+          <TouchableOpacity
+            style={[styles.bookButton, bookingLoading && styles.bookButtonDisabled]}
+            onPress={handleBookRide}
+            disabled={bookingLoading || (!isBooked && ride.seats < 1)}
+            accessibilityRole="button"
+          >
+            {bookingLoading ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={styles.bookButtonText}>
+                {isBooked
+                  ? "Booked — View Activity"
+                  : ride.seats < 1
+                  ? "No Seats Available"
+                  : "Book This Ride"}
+              </Text>
+            )}
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   );
 }
@@ -460,5 +546,28 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 5,
     lineHeight: 17,
+  },
+  bookingFooter: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 20,
+    backgroundColor: "#FFFFFF",
+    borderTopWidth: 1,
+    borderTopColor: "#F1E7DB",
+  },
+  bookButton: {
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: "#F28A24",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bookButtonDisabled: {
+    opacity: 0.65,
+  },
+  bookButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "bold",
   },
 });
