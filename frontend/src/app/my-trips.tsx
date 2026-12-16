@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
+  Platform,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -40,6 +41,7 @@ export default function MyTrips() {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const loadTrips = useCallback(async () => {
     try {
@@ -99,6 +101,40 @@ export default function MyTrips() {
     }
   };
 
+  const cancelTrip = async (id: string) => {
+    try {
+      setCancellingId(id);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/${id}/cancel`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to cancel this trip.");
+      }
+      await loadTrips();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unable to cancel this trip.";
+      if (Platform.OS === "web") window.alert(message);
+      else Alert.alert("Cancellation failed", message);
+    } finally {
+      setCancellingId(null);
+    }
+  };
+
+  const confirmCancelTrip = (id: string) => {
+    const message = "Passengers with an active booking will see a cancellation update in Activity.";
+    if (Platform.OS === "web") {
+      if (window.confirm(`Cancel this ride?\n\n${message}`)) cancelTrip(id);
+      return;
+    }
+    Alert.alert("Cancel this ride?", message, [
+      { text: "Keep ride", style: "cancel" },
+      { text: "Cancel ride", style: "destructive", onPress: () => cancelTrip(id) },
+    ]);
+  };
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
@@ -140,6 +176,20 @@ export default function MyTrips() {
                   )}
                 </TouchableOpacity>
               )}
+
+              {trip.status === "approved" && (
+                <TouchableOpacity
+                  style={styles.cancelButton}
+                  disabled={cancellingId !== null || updatingId !== null}
+                  onPress={() => confirmCancelTrip(trip._id)}
+                >
+                  {cancellingId === trip._id ? (
+                    <ActivityIndicator color="#B42318" />
+                  ) : (
+                    <Text style={styles.cancelButtonText}>Cancel ride</Text>
+                  )}
+                </TouchableOpacity>
+              )}
             </View>
           );
         })
@@ -166,4 +216,15 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   buttonText: { color: "#FFFFFF", fontSize: 13, fontWeight: "bold" },
+  cancelButton: {
+    height: 42,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 9,
+    borderWidth: 1,
+    borderColor: "#E7B6B1",
+    backgroundColor: "#FFF7F6",
+  },
+  cancelButtonText: { color: "#A8322A", fontSize: 12, fontWeight: "bold" },
 });
