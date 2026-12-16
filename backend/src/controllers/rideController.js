@@ -2,6 +2,7 @@
 const Ride = require('../models/Ride');
 const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
+const Booking = require('../models/Booking');
 
 /**
  * Parse departureDate (DD/MM/YYYY) + departureTime (e.g. "8:00 AM")
@@ -260,6 +261,13 @@ const cancelRide = async (req, res) => {
 
     ride.status = 'cancelled';
     await ride.save();
+
+    // Keep a cancellation record on each booking so passengers see the update
+    // in Activity the next time they open the app.
+    await Booking.updateMany(
+      { rideId: ride._id, status: 'booked' },
+      { $set: { status: 'cancelled_by_driver', cancelledAt: new Date() } }
+    );
 
     res.status(200).json({
       message: 'Ride cancelled successfully!',

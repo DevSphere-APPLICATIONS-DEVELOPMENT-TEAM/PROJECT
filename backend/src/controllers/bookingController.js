@@ -84,7 +84,7 @@ const getMyBookings = async (req, res) => {
   try {
     const bookings = await Booking.find({
       passengerId: req.user.id,
-      status: 'booked',
+      status: { $in: ['booked', 'cancelled_by_driver'] },
     })
       .populate({
         path: 'rideId',
