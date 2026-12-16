@@ -3,6 +3,12 @@ const express = require('express');
 const router = express.Router();
 
 const authMiddleware = require('../middleware/authMiddleware');
+const {
+  bookRide,
+  getMyBookings,
+  cancelBooking,
+  getMyBookingForRide,
+} = require('../controllers/bookingController');
 
 const {
   publishRide,
@@ -18,6 +24,12 @@ router.post('/', authMiddleware, publishRide);
 
 // Passengers view available rides
 router.get('/approved', authMiddleware, getApprovedRides);
+
+// Passenger bookings (keep the named route before /:id)
+router.get('/my-bookings', authMiddleware, getMyBookings);
+router.post('/:id/book', authMiddleware, bookRide);
+router.get('/:id/my-booking', authMiddleware, getMyBookingForRide);
+router.delete('/:id/book', authMiddleware, cancelBooking);
 
 // Driver views their own rides
 router.get('/my-rides', authMiddleware, getMyRides);
