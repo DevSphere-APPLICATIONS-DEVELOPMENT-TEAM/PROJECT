@@ -8,6 +8,7 @@ const authRoutes = require('./routes/authRoutes');
 const driverRoutes = require("./routes/driverRoutes");
 const rideRoutes = require('./routes/rideRoutes');
 const locationRoutes = require('./routes/locationRoutes');
+const messageRoutes = require('./routes/messageRoutes');
 
 const app = express();
 
@@ -17,6 +18,7 @@ app.use('/api/auth', authRoutes);
 app.use("/api/drivers", driverRoutes);
 app.use('/api/rides', rideRoutes);
 app.use('/api/locations', locationRoutes);
+app.use('/api/messages', messageRoutes);
 
 app.get('/', (req, res) => {
   res.send('Carpool API is running');

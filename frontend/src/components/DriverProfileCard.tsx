@@ -11,6 +11,7 @@ import {
   ActivityIndicator,
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useRouter } from "expo-router";
 import { API_URL } from "../constants/api";
 
 interface DriverProfileCardProps {
@@ -22,6 +23,7 @@ interface DriverProfileCardProps {
 }
 
 interface DriverDetails {
+  _id: string;
   name: string;
   matricNumber: string;
   gender: string;
@@ -38,6 +40,7 @@ export default function DriverProfileCard({
   rideId,
   driver,
 }: DriverProfileCardProps) {
+  const router = useRouter();
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -214,6 +217,16 @@ export default function DriverProfileCard({
                     value={vehicleDetails?.plateNumber}
                   />
                 </View>
+
+                <Pressable
+                  style={styles.messageButton}
+                  onPress={() => {
+                    setVisible(false);
+                    router.push({ pathname: "/messages", params: { userId: driverDetails._id, rideId } });
+                  }}
+                >
+                  <Text style={styles.messageText}>Message Driver</Text>
+                </Pressable>
 
                 <Pressable
                   style={styles.doneButton}
@@ -406,4 +419,14 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontWeight: "bold",
   },
+  messageButton: {
+    backgroundColor: "#FFF0DD",
+    borderWidth: 1,
+    borderColor: "#F2CFA9",
+    padding: 14,
+    borderRadius: 12,
+    alignItems: "center",
+    marginTop: 18,
+  },
+  messageText: { color: "#A15B17", fontWeight: "bold" },
 });
