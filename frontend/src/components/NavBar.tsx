@@ -4,7 +4,6 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  Alert,
 } from "react-native";
 
 type Tab = {
@@ -12,23 +11,18 @@ type Tab = {
   label: string;
   icon: string;
   route?: string; 
-  soonName?: string;
 };
 
 const TABS: Tab[] = [
   { key: "home", label: "Home", icon: "⌂", route: "/dashboard" },
   { key: "activity", label: "Activity", icon: "◷", route: "/activity" },
   { key: "publish", label: "Publish", icon: "＋", route: "/publish-ride" },
-  { key: "messages", label: "Messages", icon: "✉", soonName: "Messages" },
+  { key: "messages", label: "Messages", icon: "✉", route: "/messages" },
   { key: "profile", label: "Profile", icon: "☻", route: "/profile" },
 ];
 
 export default function NavBar({ active }: { active: string }) {
   const router = useRouter();
-
-  const comingSoon = (feature: string) => {
-    Alert.alert(feature, "This feature will be available in Sprint 2.");
-  };
 
   return (
     <View style={styles.bottomNav}>
@@ -42,8 +36,6 @@ export default function NavBar({ active }: { active: string }) {
             onPress={() => {
               if (tab.route) {
                 if (!isActive) router.push(tab.route as any);
-              } else {
-                comingSoon(tab.soonName || tab.label);
               }
             }}
           >
