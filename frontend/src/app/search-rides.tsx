@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -8,9 +8,9 @@ import {
   ActivityIndicator,
   Keyboard,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import CampusMapPicker from "../components/CampusMapPicker";
+import CampusMapPicker, { VIRTUAL_STOPS } from "../components/CampusMapPicker";
 import LocationSearch, {
   LocationResult,
 } from "../components/LocationSearch";
@@ -21,16 +21,11 @@ import {
   getApprovedRides,
 } from "../services/api";
 
-const UTM_ROUTE_PRESETS = [
-  "KTF",
-  "N28",
-  "N28A",
-  "KTDI",
-  "KTR",
-  "Arked Angkasa",
-];
-
-const matchesRouteFilter = (ride: ApprovedRide, filter: RideRouteFilter) => {
+const matchesFilters = (
+  ride: ApprovedRide,
+  filter: RideRouteFilter,
+  femaleOnly: boolean
+) => {
   const originTerm = (filter.pickup || "").trim().toLowerCase();
   const destTerm = (filter.destination || "").trim().toLowerCase();
 
@@ -39,7 +34,8 @@ const matchesRouteFilter = (ride: ApprovedRide, filter: RideRouteFilter) => {
   const matchesDestination =
     !destTerm || ride.destination.toLowerCase().includes(destTerm);
 
-  return matchesOrigin && matchesDestination;
+  return matchesOrigin && matchesDestination &&
+    (!femaleOnly || ride.femalePassengersOnly === true);
 };
 
 const resolveLocationText = (location: LocationResult) =>
@@ -47,15 +43,22 @@ const resolveLocationText = (location: LocationResult) =>
     ? location.name
     : location.address;
 
+const routeFilterValue = (value: string) => {
+  const normalized = value.trim().toLowerCase();
+  return VIRTUAL_STOPS.find((stop) => stop.name.toLowerCase() === normalized || stop.code.toLowerCase() === normalized)?.code || value.trim();
+};
+
+const routeFilterLabel = (value: string) =>
+  VIRTUAL_STOPS.find((stop) => stop.code.toLowerCase() === value.trim().toLowerCase())?.name || value;
+
 export default function SearchRidesScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ pickup?: string; destination?: string }>();
 
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
-  const [activeField, setActiveField] = useState<"pickup" | "destination">(
-    "pickup"
-  );
   const [showMap, setShowMap] = useState(false);
+  const [femaleOnly, setFemaleOnly] = useState(false);
 
   const [rides, setRides] = useState<ApprovedRide[]>([]);
   const [loading, setLoading] = useState(false);
@@ -65,6 +68,12 @@ export default function SearchRidesScreen() {
     pickup: "",
     destination: "",
   });
+  const [appliedFemaleOnly, setAppliedFemaleOnly] = useState(false);
+
+  useEffect(() => {
+    if (typeof params.pickup === "string") setPickup(params.pickup);
+    if (typeof params.destination === "string") setDestination(params.destination);
+  }, [params.pickup, params.destination]);
 
   // Guards against stale responses when the user clears or submits a newer query.
   const requestIdRef = useRef(0);
@@ -77,7 +86,10 @@ export default function SearchRidesScreen() {
     }
   };
 
-  const fetchMatchingRides = async (filter: RideRouteFilter) => {
+  const fetchMatchingRides = async (
+    filter: RideRouteFilter,
+    femaleOnlyFilter = appliedFemaleOnly
+  ) => {
     const currentRequestId = ++requestIdRef.current;
 
     try {
@@ -101,7 +113,7 @@ export default function SearchRidesScreen() {
       }
 
       const filteredRides = (data.rides || []).filter((ride) =>
-        matchesRouteFilter(ride, filter)
+        matchesFilters(ride, filter, femaleOnlyFilter)
       );
       setRides(filteredRides);
     } catch (err) {
@@ -125,11 +137,12 @@ export default function SearchRidesScreen() {
   const handleSearch = () => {
     Keyboard.dismiss();
     const nextFilter: RideRouteFilter = {
-      pickup: pickup.trim(),
-      destination: destination.trim(),
+      pickup: routeFilterValue(pickup),
+      destination: routeFilterValue(destination),
     };
     setAppliedFilter(nextFilter);
-    fetchMatchingRides(nextFilter);
+    setAppliedFemaleOnly(femaleOnly);
+    fetchMatchingRides(nextFilter, femaleOnly);
   };
 
   const handleReset = () => {
@@ -137,7 +150,8 @@ export default function SearchRidesScreen() {
     requestIdRef.current += 1;
     setPickup("");
     setDestination("");
-    setActiveField("pickup");
+    setFemaleOnly(false);
+    setAppliedFemaleOnly(false);
     setShowMap(false);
     setAppliedFilter({ pickup: "", destination: "" });
     setRides([]);
@@ -146,26 +160,16 @@ export default function SearchRidesScreen() {
     setHasSearched(false);
   };
 
-  const handlePresetSelect = (preset: string) => {
-    if (activeField === "pickup") {
-      setPickup(preset);
-      if (!destination.trim()) {
-        setActiveField("destination");
-      }
-    } else {
-      setDestination(preset);
-    }
-  };
-
   const hasActiveFilter = Boolean(
-    appliedFilter.pickup?.trim() || appliedFilter.destination?.trim()
+    appliedFilter.pickup?.trim() || appliedFilter.destination?.trim() || appliedFemaleOnly
   );
 
   const activeRouteSummary = [
-    appliedFilter.pickup?.trim() ? `From ${appliedFilter.pickup.trim()}` : "",
+    appliedFilter.pickup?.trim() ? `From ${routeFilterLabel(appliedFilter.pickup.trim())}` : "",
     appliedFilter.destination?.trim()
-      ? `To ${appliedFilter.destination.trim()}`
+      ? `To ${routeFilterLabel(appliedFilter.destination.trim())}`
       : "",
+    appliedFemaleOnly ? "Female-only" : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -201,7 +205,6 @@ export default function SearchRidesScreen() {
             placeholder="Search or enter origin (e.g., KTF)"
             onChangeText={(text) => {
               setPickup(text);
-              setActiveField("pickup");
             }}
             onSelect={(location) => {
               setPickup(resolveLocationText(location));
@@ -214,85 +217,27 @@ export default function SearchRidesScreen() {
             placeholder="Search or enter destination (e.g., N28)"
             onChangeText={(text) => {
               setDestination(text);
-              setActiveField("destination");
             }}
             onSelect={(location) => {
               setDestination(resolveLocationText(location));
             }}
           />
 
-          {/* UTM Campus Preset Chips */}
-          <View style={styles.presetSection}>
-            <View style={styles.presetHeaderRow}>
-              <Text style={styles.presetLabel}>Quick select for:</Text>
-              <View style={styles.targetToggleRow}>
-                <TouchableOpacity
-                  style={[
-                    styles.targetTogglePill,
-                    activeField === "pickup" && styles.targetTogglePillActive,
-                  ]}
-                  onPress={() => setActiveField("pickup")}
-                >
-                  <Text
-                    style={[
-                      styles.targetToggleText,
-                      activeField === "pickup" && styles.targetToggleTextActive,
-                    ]}
-                  >
-                    Origin
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[
-                    styles.targetTogglePill,
-                    activeField === "destination" &&
-                      styles.targetTogglePillActive,
-                  ]}
-                  onPress={() => setActiveField("destination")}
-                >
-                  <Text
-                    style={[
-                      styles.targetToggleText,
-                      activeField === "destination" &&
-                        styles.targetToggleTextActive,
-                    ]}
-                  >
-                    Destination
-                  </Text>
-                </TouchableOpacity>
-              </View>
+          <TouchableOpacity
+            style={styles.preferenceRow}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: femaleOnly }}
+            accessibilityLabel="Show female-only rides"
+            onPress={() => setFemaleOnly((current) => !current)}
+          >
+            <View style={styles.preferenceCopy}>
+              <Text style={styles.preferenceTitle}>Female-only rides</Text>
+              <Text style={styles.preferenceHint}>Only show rides reserved for female passengers</Text>
             </View>
-
-            <View style={styles.chipRow}>
-              {UTM_ROUTE_PRESETS.map((preset) => {
-                const currentTargetValue =
-                  activeField === "pickup" ? pickup : destination;
-                const isSelected =
-                  currentTargetValue.trim().toLowerCase() ===
-                  preset.toLowerCase();
-
-                return (
-                  <TouchableOpacity
-                    key={preset}
-                    style={[
-                      styles.presetChip,
-                      isSelected && styles.presetChipActive,
-                    ]}
-                    onPress={() => handlePresetSelect(preset)}
-                  >
-                    <Text
-                      style={[
-                        styles.presetChipText,
-                        isSelected && styles.presetChipTextActive,
-                      ]}
-                    >
-                      {preset}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
+            <View style={[styles.switch, femaleOnly && styles.switchOn]}>
+              <View style={[styles.switchKnob, femaleOnly && styles.switchKnobOn]} />
             </View>
-          </View>
+          </TouchableOpacity>
 
           <View style={styles.searchActionsRow}>
             <TouchableOpacity style={styles.findButton} onPress={handleSearch}>
@@ -300,7 +245,7 @@ export default function SearchRidesScreen() {
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.resetButton} onPress={handleReset}>
-              <Text style={styles.resetButtonText}>Clear / Reset</Text>
+              <Text style={styles.resetButtonText}>Reset</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -308,21 +253,25 @@ export default function SearchRidesScreen() {
         {/* Campus Map Picker */}
         <TouchableOpacity
           style={styles.mapToggle}
-          onPress={() => setShowMap((prev) => !prev)}
+          onPress={() => setShowMap(true)}
+          accessibilityRole="button"
         >
-          <Text style={styles.mapToggleText}>
-            {showMap ? "Hide campus map" : "Pick destination on map"}
-          </Text>
+          <Text style={styles.mapToggleIcon}>⌖</Text>
+          <View style={styles.mapToggleCopy}><Text style={styles.mapToggleText}>Choose pickup & destination on map</Text><Text style={styles.mapToggleHint}>Select virtual stops and preview the route</Text></View>
         </TouchableOpacity>
 
-        {showMap && (
-          <CampusMapPicker
-            onSelect={(code) => {
-              setDestination(code);
-              setShowMap(false);
-            }}
-          />
-        )}
+        <CampusMapPicker
+          visible={showMap}
+          pickup={pickup}
+          destination={destination}
+          onClose={() => setShowMap(false)}
+          onConfirm={(pickupStop, destinationStop) => {
+            setPickup(pickupStop.name);
+            setDestination(destinationStop.name);
+            setHasSearched(false);
+            setRides([]);
+          }}
+        />
 
         {/* Matching Rides Results */}
         {hasSearched && (
@@ -524,6 +473,40 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
 
+  preferenceRow: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#EDE1D5",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginTop: 3,
+    marginBottom: 14,
+  },
+  preferenceCopy: { flex: 1, paddingRight: 10 },
+  preferenceTitle: { color: "#333", fontSize: 12, fontWeight: "700" },
+  preferenceHint: { color: "#888", fontSize: 10, marginTop: 3 },
+  switch: {
+    width: 42,
+    height: 24,
+    borderRadius: 13,
+    padding: 3,
+    justifyContent: "center",
+    backgroundColor: "#D8D4D0",
+  },
+  switchOn: { backgroundColor: "#F28A24" },
+  switchKnob: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#FFFFFF",
+    alignSelf: "flex-start",
+  },
+  switchKnobOn: { alignSelf: "flex-end" },
+
   findButton: {
     flex: 1,
     backgroundColor: "#F28A24",
@@ -557,18 +540,35 @@ const styles = StyleSheet.create({
   mapToggle: {
     marginHorizontal: 20,
     marginBottom: 15,
+    minHeight: 58,
     padding: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: "center",
+    flexDirection: "row",
+    gap: 10,
+    backgroundColor: "#FFF8F0",
     borderWidth: 1,
     borderColor: "#F28A24",
   },
 
   mapToggleText: {
-    color: "#F28A24",
+    color: "#8C4C12",
     fontWeight: "bold",
-    fontSize: 14,
+    fontSize: 13,
   },
+  mapToggleIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    textAlign: "center",
+    textAlignVertical: "center",
+    overflow: "hidden",
+    backgroundColor: "#FFE7CC",
+    color: "#A15B17",
+    fontSize: 24,
+  },
+  mapToggleCopy: { flex: 1, minWidth: 0 },
+  mapToggleHint: { color: "#8A8177", fontSize: 10, marginTop: 3 },
 
   resultsSection: {
     marginTop: 8,
