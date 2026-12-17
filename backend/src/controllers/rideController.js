@@ -3,6 +3,7 @@ const Ride = require('../models/Ride');
 const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
 const Booking = require('../models/Booking');
+const { releaseLocksForCancellation } = require('../services/seatLockService');
 
 /**
  * Parse departureDate (DD/MM/YYYY) + departureTime (e.g. "8:00 AM")
@@ -268,6 +269,8 @@ const cancelRide = async (req, res) => {
       { rideId: ride._id, status: 'booked' },
       { $set: { status: 'cancelled_by_driver', cancelledAt: new Date() } }
     );
+
+    await releaseLocksForCancellation({ rideId: ride._id });
 
     res.status(200).json({
       message: 'Ride cancelled successfully!',

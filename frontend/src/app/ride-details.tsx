@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   View,
   Text,
@@ -15,7 +15,11 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
-import VisualSeatPicker, { SeatId } from "../components/VisualSeatPicker";
+import VisualSeatPicker, {
+  SEAT_LABELS,
+  SeatId,
+} from "../components/VisualSeatPicker";
+import { formatCountdown, useSeatSocket } from "../hooks/useSeatSocket";
 import {
   displayDepartureDate,
   displayDepartureTime,
@@ -56,7 +60,76 @@ export default function RideDetailsScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [isBooked, setIsBooked] = useState(false);
   const [isOwnRide, setIsOwnRide] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState("");
   const [selectedSeat, setSelectedSeat] = useState<SeatId | null>(null);
+
+  const {
+    activeSeats,
+    seatStatuses,
+    enabledSeatIds,
+    connected,
+    loadingSeats,
+    actionLoading,
+    seatError,
+    clearSeatError,
+    myHeldSeat,
+    myBookedSeat,
+    countdownSeconds,
+    getSeatRemainingSeconds,
+    holdSeat,
+    releaseSeat,
+    confirmSeat,
+  } = useSeatSocket({
+    rideId: ride?._id,
+    currentUserId,
+    enabled: Boolean(ride?._id),
+  });
+
+  useEffect(() => {
+    if (
+      selectedSeat &&
+      seatStatuses[selectedSeat] &&
+      seatStatuses[selectedSeat] !== "available"
+    ) {
+      setSelectedSeat(null);
+    }
+  }, [selectedSeat, seatStatuses]);
+
+  const seatCaptions = useMemo(() => {
+    const captions: Partial<Record<SeatId, string>> = {};
+    for (const seat of activeSeats) {
+      if (seat.status === "held") {
+        const isMine =
+          currentUserId &&
+          seat.userId &&
+          String(seat.userId) === String(currentUserId);
+        captions[seat.seatId] = isMine ? "Your Hold" : "Pending";
+      } else if (
+        seat.status === "booked" &&
+        currentUserId &&
+        seat.userId &&
+        String(seat.userId) === String(currentUserId)
+      ) {
+        captions[seat.seatId] = "Your Seat";
+      }
+    }
+    return captions;
+  }, [activeSeats, currentUserId]);
+
+  const driverManagedSeats = useMemo(
+    () => activeSeats.filter((seat) => seat.status === "held" || seat.status === "booked"),
+    [activeSeats]
+  );
+
+  const otherOccupiedSeats = useMemo(
+    () =>
+      activeSeats.filter((seat) => {
+        if (seat.status !== "held" && seat.status !== "booked") return false;
+        if (!currentUserId || !seat.userId) return true;
+        return String(seat.userId) !== String(currentUserId);
+      }),
+    [activeSeats, currentUserId]
+  );
 
   useEffect(() => {
     const fetchRideDetails = async () => {
@@ -88,8 +161,10 @@ export default function RideDetailsScreen() {
         const storedUser = await AsyncStorage.getItem("user");
         if (storedUser) {
           const user = JSON.parse(storedUser);
+          const resolvedId = String(user._id || user.id || "");
+          setCurrentUserId(resolvedId);
           setIsOwnRide(
-            String(data.ride.driverId?._id) === String(user._id || user.id)
+            String(data.ride.driverId?._id) === resolvedId
           );
         }
 
@@ -334,16 +409,220 @@ export default function RideDetailsScreen() {
 
         {/* Select Your Seat */}
         <View style={styles.card}>
-          <Text style={styles.sectionTitle}>Select Your Seat</Text>
-          {/* Pass enabledSeatIds here once publish-ride.tsx stores per-seat availability. */}
+          <View style={styles.seatCardHeader}>
+            <Text style={[styles.sectionTitle, styles.seatSectionTitle]}>
+              {isOwnRide ? "Live Seat Map" : "Select Your Seat"}
+            </Text>
+            <View
+              style={[
+                styles.connectionBadge,
+                connected ? styles.connectionLive : styles.connectionOffline,
+              ]}
+            >
+              <View
+                style={[
+                  styles.connectionDot,
+                  connected ? styles.dotLive : styles.dotOffline,
+                ]}
+              />
+              <Text
+                style={[
+                  styles.connectionText,
+                  connected ? styles.connectionTextLive : styles.connectionTextOffline,
+                ]}
+              >
+                {connected ? "Live" : loadingSeats ? "Syncing..." : "Offline"}
+              </Text>
+            </View>
+          </View>
+
           <VisualSeatPicker
             maxSeats={ride.seats}
+            enabledSeatIds={enabledSeatIds}
+            seatStatuses={seatStatuses}
+            seatCaptions={seatCaptions}
             selectedSeat={selectedSeat}
-            onSelectSeat={(seatId) =>
-              setSelectedSeat((current) => (current === seatId ? null : seatId))
-            }
-            disabled={isOwnRide || isBooked || bookingLoading}
+            onSelectSeat={(seatId) => {
+              clearSeatError();
+              setSelectedSeat((current) => (current === seatId ? null : seatId));
+            }}
+            disabled={isOwnRide || actionLoading || bookingLoading}
           />
+
+          {seatError ? (
+            <View style={styles.seatErrorBanner}>
+              <Text style={styles.seatErrorText}>{seatError}</Text>
+              <TouchableOpacity onPress={clearSeatError}>
+                <Text style={styles.seatErrorDismiss}>Dismiss</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {!isOwnRide ? (
+            <View style={styles.seatActionsPanel}>
+              {myHeldSeat ? (
+                <View style={styles.myHoldCard}>
+                  <View style={styles.myHoldHeader}>
+                    <Text style={styles.myHoldTitle}>
+                      Held: {SEAT_LABELS[myHeldSeat.seatId]} — Pending Payment
+                    </Text>
+                    <View style={styles.countdownPill}>
+                      <Text style={styles.countdownText}>
+                        {formatCountdown(countdownSeconds)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.myHoldSubtext}>
+                    Confirm your seat before the 5-minute hold expires.
+                  </Text>
+                  <View style={styles.holdButtonRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.confirmSeatButton,
+                        actionLoading && styles.buttonDisabled,
+                      ]}
+                      disabled={actionLoading}
+                      onPress={async () => {
+                        const res = await confirmSeat(myHeldSeat.seatId);
+                        if (res.ok) setSelectedSeat(null);
+                      }}
+                    >
+                      {actionLoading ? (
+                        <ActivityIndicator color="#FFFFFF" size="small" />
+                      ) : (
+                        <Text style={styles.confirmSeatText}>Confirm Seat</Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.releaseSeatButton,
+                        actionLoading && styles.buttonDisabled,
+                      ]}
+                      disabled={actionLoading}
+                      onPress={() => releaseSeat(myHeldSeat.seatId)}
+                    >
+                      <Text style={styles.releaseSeatText}>Release Hold</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : selectedSeat ? (
+                <TouchableOpacity
+                  style={[
+                    styles.holdSeatButton,
+                    actionLoading && styles.buttonDisabled,
+                  ]}
+                  disabled={actionLoading}
+                  onPress={async () => {
+                    const res = await holdSeat(selectedSeat);
+                    if (res.ok) {
+                      setSelectedSeat(null);
+                    }
+                  }}
+                >
+                  {actionLoading ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.holdSeatButtonText}>
+                      Hold {SEAT_LABELS[selectedSeat]} (5 min)
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              ) : null}
+
+              {myBookedSeat ? (
+                <View style={styles.myBookedCard}>
+                  <Text style={styles.myBookedText}>
+                    Confirmed Seat: {SEAT_LABELS[myBookedSeat.seatId]} (Booked)
+                  </Text>
+                </View>
+              ) : null}
+
+              {otherOccupiedSeats.length > 0 ? (
+                <View style={styles.occupiedList}>
+                  {otherOccupiedSeats.map((seat) => (
+                    <View key={seat.seatId} style={styles.occupiedRow}>
+                      <Text style={styles.occupiedSeatName}>
+                        {SEAT_LABELS[seat.seatId]}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.occupiedStatus,
+                          seat.status === "booked"
+                            ? styles.occupiedBooked
+                            : styles.occupiedHeld,
+                        ]}
+                      >
+                        {seat.status === "booked"
+                          ? "Booked"
+                          : "Held — Pending Payment"}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.seatActionsPanel}>
+              <Text style={styles.driverPanelTitle}>
+                Seat Holds & Payment Confirmation
+              </Text>
+              {driverManagedSeats.length === 0 ? (
+                <Text style={styles.driverEmptyText}>
+                  No seats held or booked yet. Live updates will appear here automatically.
+                </Text>
+              ) : (
+                driverManagedSeats.map((seat) => (
+                  <View key={seat.seatId} style={styles.driverSeatRow}>
+                    <View style={styles.driverSeatInfo}>
+                      <Text style={styles.driverSeatName}>
+                        {SEAT_LABELS[seat.seatId]}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.driverSeatStatus,
+                          seat.status === "booked"
+                            ? styles.occupiedBooked
+                            : styles.occupiedHeld,
+                        ]}
+                      >
+                        {seat.status === "booked"
+                          ? "Booked"
+                          : `Held (Pending Payment) · ${formatCountdown(
+                              getSeatRemainingSeconds(seat)
+                            )}`}
+                      </Text>
+                    </View>
+                    {seat.status === "held" ? (
+                      <View style={styles.driverSeatActions}>
+                        <TouchableOpacity
+                          style={[
+                            styles.driverConfirmBtn,
+                            actionLoading && styles.buttonDisabled,
+                          ]}
+                          disabled={actionLoading}
+                          onPress={() => confirmSeat(seat.seatId)}
+                        >
+                          <Text style={styles.driverConfirmText}>
+                            Confirm Payment
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[
+                            styles.driverReleaseBtn,
+                            actionLoading && styles.buttonDisabled,
+                          ]}
+                          disabled={actionLoading}
+                          onPress={() => releaseSeat(seat.seatId)}
+                        >
+                          <Text style={styles.driverReleaseText}>Release</Text>
+                        </TouchableOpacity>
+                      </View>
+                    ) : null}
+                  </View>
+                ))
+              )}
+            </View>
+          )}
         </View>
 
         <Text style={styles.footerText}>
@@ -596,5 +875,267 @@ const styles = StyleSheet.create({
     color: "#FFFFFF",
     fontSize: 14,
     fontWeight: "bold",
+  },
+  seatCardHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 14,
+  },
+  seatSectionTitle: {
+    marginBottom: 0,
+  },
+  connectionBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  connectionLive: {
+    backgroundColor: "#ECFDF3",
+    borderColor: "#ABEFC6",
+  },
+  connectionOffline: {
+    backgroundColor: "#FFF7ED",
+    borderColor: "#FED7AA",
+  },
+  connectionDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  dotLive: {
+    backgroundColor: "#16A34A",
+  },
+  dotOffline: {
+    backgroundColor: "#F59E0B",
+  },
+  connectionText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  connectionTextLive: {
+    color: "#15803D",
+  },
+  connectionTextOffline: {
+    color: "#B45309",
+  },
+  seatErrorBanner: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FECACA",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  seatErrorText: {
+    flex: 1,
+    color: "#991B1B",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  seatErrorDismiss: {
+    color: "#B91C1C",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  seatActionsPanel: {
+    marginTop: 14,
+    gap: 10,
+  },
+  holdSeatButton: {
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: "#F28A24",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  holdSeatButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "700",
+  },
+  myHoldCard: {
+    backgroundColor: "#FFFBEB",
+    borderWidth: 1,
+    borderColor: "#FCD34D",
+    borderRadius: 12,
+    padding: 12,
+    gap: 8,
+  },
+  myHoldHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  myHoldTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#92400E",
+  },
+  countdownPill: {
+    backgroundColor: "#FEF3C7",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  countdownText: {
+    fontSize: 12,
+    fontWeight: "800",
+    color: "#B45309",
+  },
+  myHoldSubtext: {
+    fontSize: 12,
+    color: "#92400E",
+  },
+  holdButtonRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 4,
+  },
+  confirmSeatButton: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#D97212",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  confirmSeatText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  releaseSeatButton: {
+    flex: 1,
+    height: 42,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  releaseSeatText: {
+    color: "#92400E",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  myBookedCard: {
+    backgroundColor: "#FEF2F2",
+    borderWidth: 1,
+    borderColor: "#FCA5A5",
+    borderRadius: 10,
+    padding: 10,
+    alignItems: "center",
+  },
+  myBookedText: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#991B1B",
+  },
+  occupiedList: {
+    borderTopWidth: 1,
+    borderTopColor: "#F1E7DB",
+    paddingTop: 10,
+    gap: 6,
+  },
+  occupiedRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  occupiedSeatName: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#4B4239",
+  },
+  occupiedStatus: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  occupiedHeld: {
+    color: "#B45309",
+  },
+  occupiedBooked: {
+    color: "#B91C1C",
+  },
+  driverPanelTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#333333",
+  },
+  driverEmptyText: {
+    fontSize: 12,
+    color: "#8A7F74",
+  },
+  driverSeatRow: {
+    backgroundColor: "#FFFBF6",
+    borderWidth: 1,
+    borderColor: "#EFE4D7",
+    borderRadius: 10,
+    padding: 10,
+    gap: 8,
+  },
+  driverSeatInfo: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 8,
+  },
+  driverSeatName: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#333333",
+  },
+  driverSeatStatus: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  driverSeatActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  driverConfirmBtn: {
+    flex: 1,
+    height: 38,
+    borderRadius: 8,
+    backgroundColor: "#D97212",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  driverConfirmText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  driverReleaseBtn: {
+    height: 38,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#DFD3C5",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  driverReleaseText: {
+    color: "#6E655D",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  buttonDisabled: {
+    opacity: 0.6,
   },
 });

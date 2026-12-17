@@ -1,5 +1,37 @@
 const mongoose = require('mongoose');
 
+const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
+
+const seatLockSchema = new mongoose.Schema(
+  {
+    seatId: {
+      type: String,
+      enum: SEAT_IDS,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ['available', 'held', 'booked'],
+      default: 'available',
+    },
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    bookingId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Booking',
+      default: null,
+    },
+    holdExpiresAt: {
+      type: Date,
+      default: null,
+    },
+  },
+  { _id: false }
+);
+
 const rideSchema = new mongoose.Schema(
   {
     driverId: {
@@ -68,6 +100,18 @@ const rideSchema = new mongoose.Schema(
     adminRemarks: {
       type: String,
       default: '',
+    },
+
+    // Real-time seat lock state for SCRUM-24 (available -> held -> booked)
+    seatLocks: {
+      type: [seatLockSchema],
+      default: [],
+    },
+
+    // Optional explicit subset of enabled seat IDs (overrides default order of ride.seats)
+    enabledSeatIds: {
+      type: [{ type: String, enum: SEAT_IDS }],
+      default: undefined,
     },
   },
   { timestamps: true }
