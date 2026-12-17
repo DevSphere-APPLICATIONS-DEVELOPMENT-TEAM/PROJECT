@@ -29,6 +29,7 @@ type VisualSeatPickerProps = {
   maxSeats?: number;
   enabledSeatIds?: SeatId[];
   seatStatuses?: Partial<Record<SeatId, SeatStatus>>;
+  seatCaptions?: Partial<Record<SeatId, string>>;
   selectedSeat: SeatId | null;
   onSelectSeat: (seatId: SeatId) => void;
   disabled?: boolean;
@@ -46,6 +47,7 @@ export default function VisualSeatPicker({
   maxSeats = 4,
   enabledSeatIds,
   seatStatuses,
+  seatCaptions,
   selectedSeat,
   onSelectSeat,
   disabled = false,
@@ -89,6 +91,8 @@ export default function VisualSeatPicker({
 
     const statusCaption = isSelected
       ? "Selected"
+      : seatCaptions?.[seatId]
+      ? seatCaptions[seatId]!
       : status === "available"
       ? "Available"
       : status === "held"
@@ -96,6 +100,12 @@ export default function VisualSeatPicker({
       : status === "booked"
       ? "Booked"
       : "Unavailable";
+
+    const accessibilityStatus = isSelected
+      ? "Selected"
+      : status === "held"
+      ? "Held — Pending Payment"
+      : statusCaption;
 
     const visualState = isSelected ? "selected" : status;
 
@@ -106,7 +116,7 @@ export default function VisualSeatPicker({
         disabled={!isInteractive}
         onPress={() => onSelectSeat(seatId)}
         accessibilityRole="button"
-        accessibilityLabel={`${SEAT_LABELS[seatId]} seat, ${statusCaption}`}
+        accessibilityLabel={`${SEAT_LABELS[seatId]} seat, ${accessibilityStatus}`}
         accessibilityState={{ disabled: !isInteractive, selected: isSelected }}
         style={[
           styles.seatBase,

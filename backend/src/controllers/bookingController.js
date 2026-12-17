@@ -1,6 +1,7 @@
 const Booking = require('../models/Booking');
 const Ride = require('../models/Ride');
 const User = require('../models/User');
+const { releaseLocksForCancellation } = require('../services/seatLockService');
 
 const bookRide = async (req, res) => {
   try {
@@ -91,6 +92,12 @@ const cancelBooking = async (req, res) => {
     }
 
     if (wasBooked) await Ride.updateOne({ _id: req.params.id, status: 'approved' }, { $inc: { seats: 1 } });
+
+    await releaseLocksForCancellation({
+      rideId: req.params.id,
+      userId: req.user.id,
+      bookingId: booking._id,
+    });
 
     return res.status(200).json({ message: 'Booking cancelled.', booking });
   } catch (error) {
