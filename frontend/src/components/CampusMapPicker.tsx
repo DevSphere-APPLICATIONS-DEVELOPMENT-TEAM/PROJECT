@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { WebView } from "react-native-webview";
 import { VIRTUAL_STOPS, VirtualStop } from "./campusMapStops";
+import LocationSearch, { LocationResult } from "./LocationSearch";
 
 export { VIRTUAL_STOPS } from "./campusMapStops";
 export type { VirtualStop } from "./campusMapStops";
@@ -18,26 +19,14 @@ type Props = {
   onConfirm: (pickup: MapStop, destination: MapStop, mode?: MapMode) => void;
 };
 
-type NominatimItem = { place_id: number | string; display_name: string; name?: string; lat: string; lon: string };
 type MapEvent =
   | { type: "select"; code: string }
-  | { type: "mapTap"; lat: number; lng: number }
   | { type: "locate"; lat: number; lng: number }
   | { type: "locateError" }
   | { type: "tileError" };
 
 const START = { lat: 1.5581, lng: 103.6382 };
 const NativeWebView = WebView as React.ComponentType<any>;
-
-function formatNominatim(item: NominatimItem): MapStop | null {
-  const lat = Number(item.lat);
-  const lng = Number(item.lon);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const parts = item.display_name.split(",").map((part) => part.trim()).filter(Boolean);
-  const title = (item.name || "").trim() || parts[0] || `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-  const area = parts.slice(title === parts[0] ? 1 : 0, 3).join(", ") || "Malaysia";
-  return { code: `NOM-${item.place_id}`, name: title, area, lat, lng, mode: "long-distance" };
-}
 
 function mapHtml() {
   const stops = JSON.stringify(VIRTUAL_STOPS);
@@ -51,9 +40,8 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
   const [destinationStop, setDestinationStop] = useState<MapStop | null>(null);
   const [active, setActive] = useState<"pickup" | "destination">("pickup");
   const [query, setQuery] = useState("");
-  const [longQuery, setLongQuery] = useState("");
-  const [longResults, setLongResults] = useState<MapStop[]>([]);
-  const [longLoading, setLongLoading] = useState(false);
+  const [longPickupText, setLongPickupText] = useState("");
+  const [longDestinationText, setLongDestinationText] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -66,8 +54,8 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
     setActive(pickup ? "destination" : "pickup");
     setError("");
     setQuery("");
-    setLongQuery("");
-    setLongResults([]);
+    setLongPickupText(foundPickup?.name || "");
+    setLongDestinationText(foundDest?.name || "");
   }, [visible, pickup, destination, initialMode]);
 
   const syncWebState = () => {
@@ -77,37 +65,6 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
   useEffect(() => {
     if (visible) syncWebState();
   }, [visible, mode, pickupStop, destinationStop]);
-
-  useEffect(() => {
-    if (!visible || mode !== "long-distance") return;
-    const trimmed = longQuery.trim();
-    if (trimmed.length < 2) {
-      setLongResults([]);
-      setLongLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      try {
-        setLongLoading(true);
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(trimmed)}&countrycodes=my&limit=5`,
-          { headers: { Accept: "application/json" }, signal: controller.signal }
-        );
-        if (!response.ok) throw new Error("Location search failed");
-        const items = (await response.json()) as NominatimItem[];
-        setLongResults(items.map(formatNominatim).filter((item): item is MapStop => item !== null));
-      } catch (err: any) {
-        if (err?.name !== "AbortError") setError("Location search unavailable. Tap the map to pin instead.");
-      } finally {
-        if (!controller.signal.aborted) setLongLoading(false);
-      }
-    }, 350);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [visible, mode, longQuery]);
 
   const currentStop = active === "pickup" ? pickupStop : destinationStop;
   const filtered = useMemo(() => VIRTUAL_STOPS.filter((stop) => `${stop.name} ${stop.area} ${stop.code}`.toLowerCase().includes(query.toLowerCase())), [query]);
@@ -119,11 +76,37 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
     setActive(active === "pickup" ? "destination" : "pickup");
   };
 
-  const selectLongDistance = (stop: MapStop) => {
-    select(stop);
-    setLongQuery("");
-    setLongResults([]);
-    web.current?.injectJavaScript(`window.focusPoint(${stop.lat},${stop.lng},15); true;`);
+  const toLongDistanceStop = (location: LocationResult): MapStop => ({
+    code: `PHOTON-${location.latitude}-${location.longitude}`,
+    name: location.name || location.address,
+    area: location.address,
+    lat: location.latitude,
+    lng: location.longitude,
+    mode: "long-distance",
+  });
+
+  const selectLongLocation = (which: "pickup" | "destination", location: LocationResult) => {
+    const stop = toLongDistanceStop(location);
+    if (which === "pickup") {
+      setPickupStop(stop);
+      setLongPickupText(stop.name);
+      setActive("destination");
+    } else {
+      setDestinationStop(stop);
+      setLongDestinationText(stop.name);
+    }
+    setError("");
+  };
+
+  const fillPopularPlace = (name: string) => {
+    if (active === "pickup") {
+      setLongPickupText(name);
+      setPickupStop(null);
+    } else {
+      setLongDestinationText(name);
+      setDestinationStop(null);
+    }
+    setError("");
   };
 
   const switchMode = (nextMode: MapMode) => {
@@ -138,17 +121,6 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
       if (message.type === "select") {
         const stop = VIRTUAL_STOPS.find((item) => item.code === message.code);
         if (stop) select({ ...stop, mode: "campus" });
-      }
-      if (message.type === "mapTap") {
-        const coord = `${message.lat.toFixed(4)}, ${message.lng.toFixed(4)}`;
-        select({
-          code: `PIN-${active}-${message.lat.toFixed(5)}-${message.lng.toFixed(5)}`,
-          name: `Pinned (${coord})`,
-          area: coord,
-          lat: message.lat,
-          lng: message.lng,
-          mode: "long-distance",
-        });
       }
       if (message.type === "locateError") setError("Location unavailable. Check location permissions and try again.");
       if (message.type === "tileError") setError("Some map tiles could not load. Check your internet connection.");
@@ -175,35 +147,21 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
           <Pressable style={s.close} onPress={onClose}><Text style={s.closeText}>‹</Text></Pressable>
           <View>
             <Text style={s.title}>{mode === "campus" ? "Choose your stops" : "Long distance trip"}</Text>
-            <Text style={s.subtitle}>{mode === "campus" ? "UTM Skudai · Campus Stops" : "Malaysia · Search or tap map to pin"}</Text>
+            <Text style={s.subtitle}>{mode === "campus" ? "UTM Skudai · Campus Stops" : "Intercity pickup & drop-off"}</Text>
           </View>
-          <Pressable style={s.locate} onPress={() => web.current?.injectJavaScript("window.locateMe(); true;")}>
-            <Text style={s.locateText}>◎ Locate Me</Text>
+          {mode === "campus" && <Pressable style={s.locate} onPress={() => web.current?.injectJavaScript("window.locateMe(); true;")}><Text style={s.locateText}>◎ Locate Me</Text></Pressable>}
+        </View>
+        <View style={s.modeRow}>
+          <Pressable style={[s.modeTab, mode === "campus" && s.modeTabActive]} onPress={() => switchMode("campus")}>
+            <Text style={[s.modeTabText, mode === "campus" && s.modeTabTextActive]}>Campus</Text>
+          </Pressable>
+          <Pressable style={[s.modeTab, mode === "long-distance" && s.modeTabActive]} onPress={() => switchMode("long-distance")}>
+            <Text style={[s.modeTabText, mode === "long-distance" && s.modeTabTextActive]}>Long Distance</Text>
           </Pressable>
         </View>
-        <View style={s.map}>
-          <NativeWebView
-            ref={web}
-            source={{ html }}
-            onLoadEnd={syncWebState}
-            onMessage={onMessage}
-            javaScriptEnabled
-            domStorageEnabled
-            geolocationEnabled
-            originWhitelist={["*"]}
-            onError={() => setError("Map tiles could not load. Check your internet connection.")}
-          />
-        </View>
-        <View style={s.sheet}>
-          <View style={s.modeRow}>
-            <Pressable style={[s.modeTab, mode === "campus" && s.modeTabActive]} onPress={() => switchMode("campus")}>
-              <Text style={[s.modeTabText, mode === "campus" && s.modeTabTextActive]}>Campus</Text>
-            </Pressable>
-            <Pressable style={[s.modeTab, mode === "long-distance" && s.modeTabActive]} onPress={() => switchMode("long-distance")}>
-              <Text style={[s.modeTabText, mode === "long-distance" && s.modeTabTextActive]}>Long Distance</Text>
-            </Pressable>
-          </View>
-          <View style={s.fields}>
+        {mode === "campus" && <View style={s.map}><NativeWebView ref={web} source={{ html }} onLoadEnd={syncWebState} onMessage={onMessage} javaScriptEnabled domStorageEnabled geolocationEnabled originWhitelist={["*"]} onError={() => setError("Map tiles could not load. Check your internet connection.")} /></View>}
+        <View style={[s.sheet, mode === "long-distance" && s.longSheet]}>
+          {mode === "campus" ? <View style={s.fields}>
             <Pressable style={[s.field, active === "pickup" && s.pickupActive]} onPress={() => setActive("pickup")}>
               <Text style={s.fieldLabel}>PICKUP</Text>
               <Text numberOfLines={1} style={s.fieldValue}>{pickupStop?.name || "Choose pickup"}</Text>
@@ -215,7 +173,26 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
               <Text style={s.fieldLabel}>DROP-OFF</Text>
               <Text numberOfLines={1} style={s.fieldValue}>{destinationStop?.name || "Choose drop-off"}</Text>
             </Pressable>
-          </View>
+          </View> : (
+            <View style={s.longDistanceForm}>
+              <View style={[s.longLocationRow, s.pickupLocationRow]}>
+                <View style={s.longLocationIcon}><Text style={s.longLocationDot}>●</Text></View>
+                <View style={s.longLocationSearch}>
+                  <LocationSearch label="Pickup location" value={longPickupText} placeholder="e.g. Seremban Sentral" onChangeText={(text) => { setLongPickupText(text); setPickupStop(null); setActive("pickup"); }} onSelect={(location) => selectLongLocation("pickup", location)} />
+                </View>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Swap pickup and drop-off" style={s.longSwap} onPress={() => { setPickupStop(destinationStop); setDestinationStop(pickupStop); setLongPickupText(longDestinationText); setLongDestinationText(longPickupText); setActive("pickup"); setError(""); }}><Text style={s.longSwapText}>⇅</Text></Pressable>
+              <View style={[s.longLocationRow, s.destinationLocationRow]}>
+                <View style={s.longLocationIcon}><Text style={[s.longLocationDot, s.destinationDot]}>■</Text></View>
+                <View style={s.longLocationSearch}>
+                  <LocationSearch label="Drop-off location" value={longDestinationText} placeholder="e.g. KL Sentral / TBS" onChangeText={(text) => { setLongDestinationText(text); setDestinationStop(null); setActive("destination"); }} onSelect={(location) => selectLongLocation("destination", location)} />
+                </View>
+              </View>
+              <View style={s.popularHeader}><Text style={s.popularLabel}>POPULAR INTERCITY POINTS</Text><Text style={s.popularHint}>Tap to fill</Text></View>
+              <View style={s.popularChips}>{["TBS", "KL Sentral", "KLIA", "Seremban 2", "Melaka Sentral"].map((place) => <Pressable key={place} style={s.popularChip} onPress={() => fillPopularPlace(place)}><Text style={s.popularChipText}>{place}</Text></Pressable>)}</View>
+              <View style={s.longTip}><Text style={s.tipIcon}>⌖</Text><View style={s.tipCopy}><Text style={s.tipTitle}>Fast intercity search</Text><Text style={s.tipText}>Type any station, mall, or town — no map needed for long distance carpool.</Text></View></View>
+            </View>
+          )}
           {mode === "campus" ? (
             <>
               <TextInput value={query} onChangeText={setQuery} placeholder={`Search ${active === "pickup" ? "pickup" : "drop-off"} campus stops`} style={s.search} />
@@ -228,31 +205,7 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
                 ))}
               </ScrollView>
             </>
-          ) : (
-            <View>
-              <View style={s.searchWrap}>
-                <TextInput
-                  value={longQuery}
-                  onChangeText={setLongQuery}
-                  placeholder={`Search ${active === "pickup" ? "pickup" : "drop-off"} location in Malaysia`}
-                  style={[s.search, s.searchInline]}
-                />
-                {longLoading && <ActivityIndicator size="small" color="#f28a24" style={s.loader} />}
-              </View>
-              {longResults.length > 0 ? (
-                <ScrollView style={s.results} keyboardShouldPersistTaps="handled">
-                  {longResults.map((item) => (
-                    <Pressable key={item.code} style={s.resultItem} onPress={() => selectLongDistance(item)}>
-                      <Text numberOfLines={1} style={s.resultTitle}>{item.name}</Text>
-                      <Text numberOfLines={1} style={s.resultArea}>{item.area}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
-              ) : (
-                <Text style={s.tapHint}>Search above or tap anywhere on the map to drop a {active} pin.</Text>
-              )}
-            </View>
-          )}
+          ) : null}
           <Text style={s.route} numberOfLines={2}>
             {pickupStop?.name || "Pickup"} → {destinationStop?.name || "Drop-off"}
             {distance ? `  ·  ${(distance / 1000).toFixed(1)} km approx.` : ""}
@@ -274,7 +227,7 @@ export default function CampusMapPicker({ visible, pickup = "", destination = ""
               onClose();
             }}
           >
-            <Text style={s.confirmText}>{mode === "campus" ? "Confirm Stops" : "Confirm Locations"}</Text>
+            <Text style={s.confirmText}>{mode === "campus" ? "Confirm Stops" : "Confirm Long Distance Trip"}</Text>
           </Pressable>
         </View>
       </View>
@@ -293,6 +246,28 @@ const s = StyleSheet.create({
   locateText: { fontSize: 12, fontWeight: "700", color: "#93500f" },
   map: { flex: 1, minHeight: 180 },
   sheet: { backgroundColor: "white", padding: 14, paddingBottom: 20, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  longSheet: { flex: 1 },
+  longDistanceForm: { flex: 1, paddingTop: 10 },
+  longLocationRow: { flexDirection: "row", alignItems: "center", gap: 9, borderWidth: 1, borderColor: "#e5eaf1", borderRadius: 14, paddingHorizontal: 10, paddingTop: 9 },
+  pickupLocationRow: { borderBottomLeftRadius: 7, borderBottomRightRadius: 7 },
+  destinationLocationRow: { marginTop: 9 },
+  longLocationIcon: { width: 22, alignItems: "center", alignSelf: "stretch", justifyContent: "center" },
+  longLocationDot: { color: "#10a276", fontSize: 14 },
+  destinationDot: { color: "#ed5970", fontSize: 11 },
+  longLocationSearch: { flex: 1, minWidth: 0 },
+  longSwap: { zIndex: 2, alignSelf: "flex-end", marginTop: -13, marginRight: 18, marginBottom: -13, width: 38, height: 38, borderRadius: 19, borderWidth: 1, borderColor: "#e5eaf1", backgroundColor: "#fff", alignItems: "center", justifyContent: "center" },
+  longSwapText: { fontSize: 19, color: "#526175" },
+  popularHeader: { flexDirection: "row", justifyContent: "space-between", marginTop: 14, marginBottom: 8 },
+  popularLabel: { fontSize: 10, letterSpacing: 0.7, color: "#766b60", fontWeight: "800" },
+  popularHint: { color: "#93877d", fontSize: 10 },
+  popularChips: { flexDirection: "row", flexWrap: "wrap", gap: 7 },
+  popularChip: { minHeight: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: "#e5eaf1", backgroundColor: "#f7f8fa", alignItems: "center", justifyContent: "center" },
+  popularChipText: { fontSize: 11, color: "#3e4858", fontWeight: "600" },
+  longTip: { flexDirection: "row", gap: 10, marginTop: 16, padding: 12, borderRadius: 13, borderWidth: 1, borderColor: "#e5eaf1", backgroundColor: "#f8fafc" },
+  tipIcon: { width: 28, height: 28, textAlign: "center", textAlignVertical: "center", overflow: "hidden", borderRadius: 9, backgroundColor: "#fff", color: "#60738a", fontSize: 18 },
+  tipCopy: { flex: 1, minWidth: 0 },
+  tipTitle: { fontSize: 11, fontWeight: "700", color: "#364152" },
+  tipText: { marginTop: 3, fontSize: 10, lineHeight: 15, color: "#788394" },
   modeRow: { flexDirection: "row", backgroundColor: "#f5efe7", borderRadius: 12, padding: 3, marginBottom: 10, gap: 4 },
   modeTab: { flex: 1, height: 34, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   modeTabActive: { backgroundColor: "#f28a24" },

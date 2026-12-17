@@ -201,7 +201,7 @@ export default function HomeScreen() {
               pickupLng: String(pickup.lng),
               destinationLat: String(destination.lat),
               destinationLng: String(destination.lng),
-              mode: mode || pickup.mode || mapMode,
+              mode: (mode || pickup.mode || mapMode) === "long-distance" ? "long_distance" : "campus",
             },
           } as Href);
         }}
