@@ -44,6 +44,7 @@ export default function ManageProfile() {
     vehicleColor: "",
     plateNumber: "",
     licenseNumber: "",
+    form: "",
   });
 
   const [applicationStatus, setApplicationStatus] = useState<string | null>(null);
@@ -145,6 +146,7 @@ export default function ManageProfile() {
       vehicleColor: "",
       plateNumber: "",
       licenseNumber: "",
+      form: "",
     };
 
     if (!name.trim()) {
@@ -193,7 +195,7 @@ export default function ManageProfile() {
       const token = await AsyncStorage.getItem("token");
 
       if (!savedUser || !token) {
-        Alert.alert("Error", "Please log in again.");
+        setErrors((current) => ({ ...current, form: "Session expired. Please log in again." }));
         return;
       }
 
@@ -262,13 +264,10 @@ export default function ManageProfile() {
       }
     } catch (error) {
       console.error("Save profile error:", error);
-
-      Alert.alert(
-        "Save Failed",
-        error instanceof Error
-          ? error.message
-          : "Unable to save your profile."
-      );
+      setErrors((current) => ({
+        ...current,
+        form: error instanceof Error ? error.message : "Unable to save your profile.",
+      }));
     }
   };
 
@@ -404,6 +403,8 @@ export default function ManageProfile() {
         )}
       </View>
       
+      {!!errors.form && <Text style={styles.errorText}>{errors.form}</Text>}
+
       <TouchableOpacity
         style={styles.saveButton}
         onPress={handleSave}

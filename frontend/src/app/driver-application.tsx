@@ -92,6 +92,8 @@ export default function DriverApplication() {
 
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [submitError, setSubmitError] = useState("");
 
   // Fetch existing driver application
   const fetchApplication = async () => {
@@ -189,17 +191,15 @@ export default function DriverApplication() {
 
   // Submit driver application
   const handleSubmit = async () => {
-    if (
-      !vehicleModel.trim() ||
-      !vehicleColor.trim() ||
-      !plateNumber.trim() ||
-      !licenseNumber.trim() ||
-      !licensePhoto
-    ) {
-      Alert.alert(
-        "Missing Information",
-        "Please complete all fields and upload your driving licence photo."
-      );
+    const errors: Record<string, string> = {};
+    if (!vehicleModel.trim()) errors.vehicleModel = "Enter your vehicle model.";
+    if (!vehicleColor.trim()) errors.vehicleColor = "Enter your vehicle colour.";
+    if (!plateNumber.trim()) errors.plateNumber = "Enter your plate number.";
+    if (!licenseNumber.trim()) errors.licenseNumber = "Enter your driving licence number.";
+    if (!licensePhoto) errors.licensePhoto = "Upload a photo of your driving licence.";
+    setFieldErrors(errors);
+    setSubmitError("");
+    if (Object.keys(errors).length) {
       return;
     }
 
@@ -248,7 +248,7 @@ export default function DriverApplication() {
         ]
       );
     } catch (error: any) {
-      Alert.alert("Submission Failed", error.message);
+      setSubmitError(error.message || "Unable to submit your application. Please review the information and try again.");
     } finally {
       setLoading(false);
     }
@@ -293,40 +293,44 @@ export default function DriverApplication() {
 
           <Text style={styles.label}>Vehicle Model</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldErrors.vehicleModel && styles.inputError]}
             placeholder="e.g. Perodua Myvi"
             placeholderTextColor="#999"
             value={vehicleModel}
-            onChangeText={setVehicleModel}
+            onChangeText={(value) => { setVehicleModel(value); setFieldErrors((current) => ({ ...current, vehicleModel: "" })); }}
           />
+          {!!fieldErrors.vehicleModel && <Text style={styles.fieldError}>{fieldErrors.vehicleModel}</Text>}
 
           <Text style={styles.label}>Vehicle Color</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldErrors.vehicleColor && styles.inputError]}
             placeholder="e.g. White"
             placeholderTextColor="#999"
             value={vehicleColor}
-            onChangeText={setVehicleColor}
+            onChangeText={(value) => { setVehicleColor(value); setFieldErrors((current) => ({ ...current, vehicleColor: "" })); }}
           />
+          {!!fieldErrors.vehicleColor && <Text style={styles.fieldError}>{fieldErrors.vehicleColor}</Text>}
 
           <Text style={styles.label}>Plate Number</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldErrors.plateNumber && styles.inputError]}
             placeholder="e.g. ABC1234"
             placeholderTextColor="#999"
             autoCapitalize="characters"
             value={plateNumber}
-            onChangeText={setPlateNumber}
+            onChangeText={(value) => { setPlateNumber(value); setFieldErrors((current) => ({ ...current, plateNumber: "" })); }}
           />
+          {!!fieldErrors.plateNumber && <Text style={styles.fieldError}>{fieldErrors.plateNumber}</Text>}
 
           <Text style={styles.label}>Driving Licence Number</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, fieldErrors.licenseNumber && styles.inputError]}
             placeholder="Enter your licence number"
             placeholderTextColor="#999"
             value={licenseNumber}
-            onChangeText={setLicenseNumber}
+            onChangeText={(value) => { setLicenseNumber(value); setFieldErrors((current) => ({ ...current, licenseNumber: "" })); }}
           />
+          {!!fieldErrors.licenseNumber && <Text style={styles.fieldError}>{fieldErrors.licenseNumber}</Text>}
         </View>
 
         {/* Driving Licence Photo */}
@@ -365,6 +369,7 @@ export default function DriverApplication() {
               </Text>
             </Pressable>
           )}
+          {!!fieldErrors.licensePhoto && <Text style={styles.fieldError}>{fieldErrors.licensePhoto}</Text>}
         </View>
 
         {/* Submit Button */}
@@ -399,6 +404,7 @@ export default function DriverApplication() {
             </Text>
           )}
         </Pressable>
+        {!!submitError && <Text style={styles.fieldError}>{submitError}</Text>}
 
         <Text style={styles.footerText}>
           Your application will be reviewed by the administrator.
@@ -553,6 +559,15 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     fontSize: 14,
     color: "#333",
+  },
+  inputError: {
+    borderColor: "#D92D20",
+  },
+  fieldError: {
+    color: "#D92D20",
+    fontSize: 11,
+    marginTop: 5,
+    marginBottom: 3,
   },
 
   // Licence Upload

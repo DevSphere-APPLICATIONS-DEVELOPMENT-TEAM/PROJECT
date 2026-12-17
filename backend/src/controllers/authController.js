@@ -1,5 +1,7 @@
 
 const User = require('../models/User');
+const mongoose = require('mongoose');
+const DriverApplication = require('../models/DriverApplication');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
@@ -170,6 +172,31 @@ const getProfile = async (req, res) => {
     res.status(500).json({
       message: 'Unable to retrieve profile'
     });
+  }
+};
+
+// Return profile details that are appropriate for other signed-in students.
+const getPublicProfile = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
+      return res.status(400).json({ message: 'Invalid student profile link.' });
+    }
+
+    const user = await User.findById(req.params.userId)
+      .select('name matricNumber gender profilePicture isDriver createdAt role');
+
+    if (!user || user.role === 'admin') {
+      return res.status(404).json({ message: 'Student profile not found.' });
+    }
+
+    const driverApplication = user.isDriver
+      ? await DriverApplication.findOne({ userId: user._id, status: 'approved' })
+          .select('vehicleModel vehicleColor plateNumber status')
+      : null;
+
+    return res.status(200).json({ user, driverApplication });
+  } catch (error) {
+    return res.status(500).json({ message: 'Unable to retrieve student profile.' });
   }
 };
 
@@ -423,6 +450,7 @@ module.exports = {
   register,
   login,
   getProfile,
+  getPublicProfile,
   updateProfile,
   forgotPassword,
   verifyResetOTP,

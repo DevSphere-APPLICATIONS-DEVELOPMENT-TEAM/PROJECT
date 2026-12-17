@@ -7,3 +7,44 @@
   --font-rounded: 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', Meiryo, 'MS PGothic', sans-serif;
   --font-serif: Georgia, 'Times New Roman', serif;
 }
+
+/* Shared web guardrails for every route: keep narrow screens inside the viewport. */
+html,
+body,
+#root,
+#root > div {
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  margin: 0;
+  overflow-x: hidden;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+img,
+svg,
+video {
+  max-width: 100%;
+}
+
+input,
+textarea,
+select,
+button,
+[role="button"] {
+  max-width: 100%;
+  touch-action: manipulation;
+}
+
+input,
+textarea,
+select,
+button,
+[role="button"] {
+  min-height: 44px;
+}

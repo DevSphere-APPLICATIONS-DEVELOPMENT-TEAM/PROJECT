@@ -30,8 +30,8 @@ export default function BackButton() {
 
 const styles = StyleSheet.create({
   button: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: 20,
     backgroundColor: "#FFF4EC",
     alignItems: "center",
