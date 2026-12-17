@@ -7,7 +7,6 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -27,6 +26,7 @@ import {
   toDisplayTime,
 } from "../utils/departureSchedule";
 import { API_URL } from "../constants/api";
+import CampusMapPicker from "../components/CampusMapPicker";
 
 export default function PublishRide() {
   const router = useRouter();
@@ -36,6 +36,7 @@ export default function PublishRide() {
   const [publishing, setPublishing] = useState(false);
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
+  const [mapVisible, setMapVisible] = useState(false);
 
   const [selectedPickup, setSelectedPickup] =
     useState<LocationResult | null>(null);
@@ -54,16 +55,12 @@ export default function PublishRide() {
   const [femalePassengersOnly, setFemalePassengersOnly] = useState(false);
   const [successModalVisible, setSuccessModalVisible] = useState(false);
   const [errorBanner, setErrorBanner] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   
 
-  /** Show feedback on both web (window.alert) and mobile (Alert.alert). */
+  /** Show submission and server feedback inline, without interrupting the form. */
   const showAlert = (title: string, message: string) => {
-    setErrorBanner(message);
-    if (Platform.OS === "web") {
-      window.alert(`${title}\n\n${message}`);
-    } else {
-      Alert.alert(title, message);
-    }
+    setErrorBanner(title ? `${title}: ${message}` : message);
   };
 
   // Check driver application status
@@ -108,45 +105,43 @@ export default function PublishRide() {
   const handlePublish = async () => {
     if (publishing) return;
     setErrorBanner("");
+    setFieldErrors({});
 
-    if (
-      !pickup.trim() ||
-      !destination.trim() ||
-      !depDate ||
-      !depTime ||
-      !seats.trim() ||
-      !cost.trim()
-    ) {
-      showAlert("Incomplete Information", "Please fill in all fields.");
+    const missing: Record<string, string> = {};
+    if (!pickup.trim()) missing.pickup = "Enter a pickup location.";
+    if (!destination.trim()) missing.destination = "Enter a destination.";
+    if (!depDate) missing.date = "Choose a departure date.";
+    if (!depTime) missing.time = "Choose a departure time.";
+    if (!seats.trim()) missing.seats = "Enter the available seats.";
+    if (!cost.trim()) missing.cost = "Enter the cost per passenger.";
+    if (Object.keys(missing).length) {
+      setFieldErrors(missing);
       return;
     }
 
     if (pickup.trim().toLowerCase() === destination.trim().toLowerCase()) {
-      showAlert("Invalid Route", "Pickup and destination cannot be the same.");
+      setFieldErrors({ destination: "Choose a destination different from pickup." });
       return;
     }
 
     const departureDateObj = buildDepartureDate(depDate, depTime);
     if (!departureDateObj) {
-      showAlert("Invalid Schedule", "Please select a valid departure date and time.");
+      setFieldErrors({ date: "Choose a valid date and time." });
       return;
     }
 
     if (!isFutureDeparture(departureDateObj)) {
-      showAlert(
-        "Invalid Schedule",
-        "Departure date and time must be in the future."
-      );
+      setFieldErrors({ date: "Departure must be in the future." });
       return;
     }
 
     if (!Number.isInteger(Number(seats)) || Number(seats) < 1) {
-      showAlert("Invalid Seats", "Please enter a valid number of seats.");
+      setFieldErrors({ seats: "Enter a whole number of seats, at least 1." });
       return;
     }
 
     if (!Number.isFinite(Number(cost)) || Number(cost) < 0) {
-      showAlert("Invalid Cost", "Please enter a valid cost.");
+      setFieldErrors({ cost: "Enter a valid cost of RM 0 or more." });
       return;
     }
 
@@ -298,13 +293,21 @@ export default function PublishRide() {
 
         <Text style={styles.sectionTitle}>Route Information</Text>
 
+        <TouchableOpacity style={styles.mapSelectionButton} onPress={() => setMapVisible(true)} accessibilityRole="button">
+          <Text style={styles.mapSelectionIcon}>⌖</Text>
+          <View style={styles.mapSelectionCopy}><Text style={styles.mapSelectionTitle}>Choose stops on map</Text><Text style={styles.mapSelectionHint}>Pick pickup and destination virtual stops</Text></View>
+          <Text style={styles.mapSelectionArrow}>›</Text>
+        </TouchableOpacity>
+
         <LocationSearch
           label="Pickup Location"
           value={pickup}
           placeholder="Search pickup location"
+          error={fieldErrors.pickup}
           onChangeText={(text) => {
             setPickup(text);
             setSelectedPickup(null);
+            setFieldErrors((current) => ({ ...current, pickup: "" }));
           }}
           onSelect={(location) => {
             setPickup(resolveLocationText(location));
@@ -312,13 +315,29 @@ export default function PublishRide() {
           }}
         />
 
+        <CampusMapPicker
+          visible={mapVisible}
+          pickup={pickup}
+          destination={destination}
+          onClose={() => setMapVisible(false)}
+          onConfirm={(pickupStop, destinationStop) => {
+            setPickup(pickupStop.name);
+            setDestination(destinationStop.name);
+            setSelectedPickup(null);
+            setSelectedDestination(null);
+            setFieldErrors((current) => ({ ...current, pickup: "", destination: "" }));
+          }}
+        />
+
         <LocationSearch
           label="Destination"
           value={destination}
           placeholder="Search destination"
+          error={fieldErrors.destination}
           onChangeText={(text) => {
             setDestination(text);
             setSelectedDestination(null);
+            setFieldErrors((current) => ({ ...current, destination: "" }));
           }}
           onSelect={(location) => {
             setDestination(resolveLocationText(location));
@@ -334,9 +353,10 @@ export default function PublishRide() {
           <DeparturePicker
             dateValue={depDate}
             timeValue={depTime}
-            onDateChange={setDepDate}
-            onTimeChange={setDepTime}
+            onDateChange={(value) => { setDepDate(value); setFieldErrors((current) => ({ ...current, date: "" })); }}
+            onTimeChange={(value) => { setDepTime(value); setFieldErrors((current) => ({ ...current, time: "" })); }}
           />
+          {!!(fieldErrors.date || fieldErrors.time) && <Text style={styles.fieldError}>{fieldErrors.date || fieldErrors.time}</Text>}
         </View>
 
         <Text style={styles.sectionTitle}>Available Seats</Text>
@@ -351,7 +371,7 @@ export default function PublishRide() {
               <TouchableOpacity
                 style={styles.seatButton}
                 onPress={() =>
-                  setSeats(String(Math.max(1, Number(seats) - 1)))
+                  { setSeats(String(Math.max(1, Number(seats) - 1))); setFieldErrors((current) => ({ ...current, seats: "" })); }
                 }
               >
                 <Text style={styles.seatButtonText}>−</Text>
@@ -362,13 +382,14 @@ export default function PublishRide() {
               <TouchableOpacity
                 style={styles.seatButton}
                 onPress={() =>
-                  setSeats(String(Number(seats) + 1))
+                  { setSeats(String(Number(seats) + 1)); setFieldErrors((current) => ({ ...current, seats: "" })); }
                 }
               >
                 <Text style={styles.seatButtonText}>+</Text>
               </TouchableOpacity>
             </View>
           </View>
+          {!!fieldErrors.seats && <Text style={styles.fieldError}>{fieldErrors.seats}</Text>}
         </View>
 
         <Text style={styles.sectionTitle}>Passenger Preference</Text>
@@ -419,9 +440,10 @@ export default function PublishRide() {
               placeholderTextColor="#999"
               keyboardType="decimal-pad"
               value={cost}
-              onChangeText={setCost}
+              onChangeText={(value) => { setCost(value); setFieldErrors((current) => ({ ...current, cost: "" })); }}
             />
           </View>
+          {!!fieldErrors.cost && <Text style={styles.fieldError}>{fieldErrors.cost}</Text>}
         </View>
 
         {!!errorBanner && (
@@ -665,9 +687,9 @@ const styles = StyleSheet.create({
   },
 
   seatButton: {
-    width: 25,
-    height: 25,
-    borderRadius: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 12,
     backgroundColor: "#FFF0E5",
     alignItems: "center",
     justifyContent: "center",
@@ -712,8 +734,10 @@ const styles = StyleSheet.create({
 
   publishButton: {
     backgroundColor: "#FF781F",
-    height: 45,
-    width: 200,
+    minHeight: 48,
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
     borderRadius: 9,
     alignItems: "center",
     justifyContent: "center",
@@ -840,6 +864,17 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     marginRight: 8,
   },
+  fieldError: {
+    color: "#D92D20",
+    fontSize: 11,
+    marginTop: 5,
+  },
+  mapSelectionButton: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 60, marginBottom: 15, padding: 11, borderRadius: 12, backgroundColor: "#FFF8F0", borderWidth: 1, borderColor: "#F2D5B5" },
+  mapSelectionIcon: { width: 38, height: 38, borderRadius: 12, overflow: "hidden", textAlign: "center", textAlignVertical: "center", backgroundColor: "#FFE7CC", color: "#A15B17", fontSize: 24 },
+  mapSelectionCopy: { flex: 1, minWidth: 0 },
+  mapSelectionTitle: { fontSize: 13, fontWeight: "bold", color: "#8C4C12" },
+  mapSelectionHint: { fontSize: 10, color: "#8A8177", marginTop: 3 },
+  mapSelectionArrow: { fontSize: 24, color: "#A15B17", paddingHorizontal: 6 },
 
   errorDismiss: {
     color: "#B91C1C",

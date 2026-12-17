@@ -182,7 +182,7 @@ const styles = StyleSheet.create({
 
   content: {
     paddingHorizontal: 20,
-    paddingBottom: 25,
+    paddingBottom: 105,
   },
 
   header: {

@@ -72,8 +72,8 @@ const styles = StyleSheet.create({
   },
 
   logoImage: {
-    width: 200,
-    height: 200,
+    width: 120,
+    height: 120,
     marginBottom: 5,
   },
 

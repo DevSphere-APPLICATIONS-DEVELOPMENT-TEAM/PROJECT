@@ -14,9 +14,17 @@ const bookingSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['booked', 'cancelled', 'cancelled_by_driver'],
-      default: 'booked',
+      enum: ['requested', 'countered', 'booked', 'rejected', 'cancelled', 'cancelled_by_driver'],
+      default: 'requested',
     },
+    originalFare: { type: Number, required: true },
+    currentFare: { type: Number, required: true },
+    lastOfferBy: { type: String, enum: ['passenger', 'driver'], default: 'passenger' },
+    offerHistory: [{
+      offeredBy: { type: String, enum: ['passenger', 'driver'], required: true },
+      fare: { type: Number, required: true },
+      createdAt: { type: Date, default: Date.now },
+    }],
     cancelledAt: {
       type: Date,
       default: null,

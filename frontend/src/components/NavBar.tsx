@@ -1,4 +1,5 @@
 import { useRouter } from "expo-router";
+import { SymbolView, type SymbolViewProps } from "expo-symbols";
 import {
   View,
   Text,
@@ -9,16 +10,16 @@ import {
 type Tab = {
   key: string; 
   label: string;
-  icon: string;
+  icon: SymbolViewProps["name"];
   route?: string; 
 };
 
 const TABS: Tab[] = [
-  { key: "home", label: "Home", icon: "⌂", route: "/dashboard" },
-  { key: "activity", label: "Activity", icon: "◷", route: "/activity" },
-  { key: "publish", label: "Publish", icon: "＋", route: "/publish-ride" },
-  { key: "messages", label: "Messages", icon: "✉", route: "/messages" },
-  { key: "profile", label: "Profile", icon: "☻", route: "/profile" },
+  { key: "home", label: "Home", icon: { ios: "house.fill", android: "home", web: "home" }, route: "/dashboard" },
+  { key: "activity", label: "Activity", icon: { ios: "clock.fill", android: "schedule", web: "schedule" }, route: "/activity" },
+  { key: "publish", label: "Publish", icon: { ios: "plus.circle.fill", android: "add_circle", web: "add_circle" }, route: "/publish-ride" },
+  { key: "messages", label: "Messages", icon: { ios: "bubble.left.fill", android: "chat_bubble", web: "chat_bubble" }, route: "/messages" },
+  { key: "profile", label: "Profile", icon: { ios: "person.fill", android: "person", web: "person" }, route: "/profile" },
 ];
 
 export default function NavBar({ active }: { active: string }) {
@@ -39,14 +40,15 @@ export default function NavBar({ active }: { active: string }) {
               }
             }}
           >
-            <Text
-              style={[
-                isActive ? styles.navIconActive : styles.navIcon,
-                !isActive && { opacity: 0.6 },
-              ]}
-            >
-              {tab.icon}
-            </Text>
+            <View style={styles.navIconBox}>
+              <SymbolView
+                name={tab.icon}
+                size={22}
+                tintColor={isActive ? "#F28A24" : "#888888"}
+                weight="medium"
+                style={styles.navIcon}
+              />
+            </View>
             <Text style={isActive ? styles.navTextActive : styles.navText}>
               {tab.label}
             </Text>
@@ -59,6 +61,12 @@ export default function NavBar({ active }: { active: string }) {
 
 const styles = StyleSheet.create({
   bottomNav: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 100,
+    elevation: 12,
     flexDirection: "row",
     justifyContent: "space-around",
     alignItems: "center",
@@ -71,23 +79,23 @@ const styles = StyleSheet.create({
 
   navItem: {
     alignItems: "center",
+    justifyContent: "center",
+    minHeight: 48,
     flex: 1,
+    minWidth: 0,
+  },
+
+  navIconBox: {
+    width: 28,
+    height: 28,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   navIcon: {
-    fontSize: 22,
-    height: 28,
-    lineHeight: 28,
-    textAlign: "center",
-    color: "#888",
- },
- navIconActive: {
-    fontSize: 22,
-    height: 28,
-    lineHeight: 28,
-    textAlign: "center",
-    color: "#F28A24",
- },
+    width: 22,
+    height: 22,
+  },
 
   navText: {
     fontSize: 13,

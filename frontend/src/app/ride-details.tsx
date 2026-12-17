@@ -199,7 +199,12 @@ export default function RideDetailsScreen() {
         <View style={styles.card}>
           <Text style={styles.sectionTitle}>Driver Profile</Text>
 
-          <View style={styles.driverProfile}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`View ${driver?.name || "driver"} profile`}
+            style={styles.driverProfile}
+            onPress={() => driver?._id && router.push({ pathname: "/user-profile", params: { userId: driver._id, rideId: ride._id } })}
+          >
             {driver?.profilePicture ? (
               <Image
                 source={{ uri: driver.profilePicture }}
@@ -225,8 +230,9 @@ export default function RideDetailsScreen() {
                   ✓ Approved Driver
                 </Text>
               </View>
+              <Text style={styles.viewProfileText}>Tap to view full profile ›</Text>
             </View>
-          </View>
+          </TouchableOpacity>
 
           <View style={styles.divider} />
 
@@ -446,6 +452,11 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: "bold",
     color: "#333",
+  },
+  viewProfileText: {
+    color: "#A15B17",
+    fontSize: 10,
+    marginTop: 4,
   },
   matricNumber: {
     fontSize: 12,

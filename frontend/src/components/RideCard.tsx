@@ -83,6 +83,7 @@ export default function RideCard({ ride }: RideCardProps) {
       </View>
 
       <TouchableOpacity
+        style={styles.viewDetailsButton}
         onPress={() =>
           router.push({
             pathname: "/ride-details",
@@ -109,6 +110,12 @@ const styles = StyleSheet.create({
   driverRow: {
     flexDirection: "row",
     alignItems: "center",
+  },
+  viewDetailsButton: {
+    minHeight: 44,
+    justifyContent: "center",
+    alignSelf: "flex-end",
+    maxWidth: "100%",
   },
   availableBadge: {
     backgroundColor: "#E8F7E9",

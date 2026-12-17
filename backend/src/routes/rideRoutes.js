@@ -8,6 +8,8 @@ const {
   getMyBookings,
   cancelBooking,
   getMyBookingForRide,
+  getIncomingBookings,
+  respondToBooking,
 } = require('../controllers/bookingController');
 
 const {
@@ -27,6 +29,8 @@ router.get('/approved', authMiddleware, getApprovedRides);
 
 // Passenger bookings (keep the named route before /:id)
 router.get('/my-bookings', authMiddleware, getMyBookings);
+router.get('/incoming-bookings', authMiddleware, getIncomingBookings);
+router.post('/bookings/:bookingId/respond', authMiddleware, respondToBooking);
 router.post('/:id/book', authMiddleware, bookRide);
 router.get('/:id/my-booking', authMiddleware, getMyBookingForRide);
 router.delete('/:id/book', authMiddleware, cancelBooking);

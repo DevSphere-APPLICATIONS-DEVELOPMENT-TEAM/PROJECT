@@ -24,6 +24,7 @@ interface LocationSearchProps {
   placeholder: string;
   onChangeText: (text: string) => void;
   onSelect: (location: LocationResult) => void;
+  error?: string;
 }
 
 export default function LocationSearch({
@@ -32,6 +33,7 @@ export default function LocationSearch({
   placeholder,
   onChangeText,
   onSelect,
+  error,
 }: LocationSearchProps) {
   const [suggestions, setSuggestions] = useState<LocationResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -115,6 +117,8 @@ export default function LocationSearch({
         )}
       </View>
 
+      {!!error && <Text style={styles.errorText}>{error}</Text>}
+
       {showSuggestions && suggestions.length > 0 && (
         <View style={styles.suggestionContainer}>
           <FlatList
@@ -157,6 +161,11 @@ const styles = StyleSheet.create({
     fontWeight: "600",
     color: "#444",
     marginBottom: 8,
+  },
+  errorText: {
+    color: "#D92D20",
+    fontSize: 11,
+    marginTop: 5,
   },
   inputContainer: {
     flexDirection: "row",

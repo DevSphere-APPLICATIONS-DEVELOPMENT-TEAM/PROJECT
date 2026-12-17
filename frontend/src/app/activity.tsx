@@ -27,7 +27,7 @@ type BookedRide = {
   departureAt?: string | null;
   cost: number;
   status: string;
-  driverId?: { name?: string } | null;
+  driverId?: { _id?: string; name?: string } | null;
 };
 
 type Booking = {
@@ -222,7 +222,9 @@ export default function ActivityScreen() {
                   <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
                   <Text style={styles.detail}>{displayDepartureDate(ride)} · {displayDepartureTime(ride)}</Text>
                   <View style={styles.infoRow}>
-                    <Text style={styles.detail}>Driver: {ride.driverId?.name || "Campus Ride Driver"}</Text>
+                    <TouchableOpacity onPress={() => ride.driverId?._id && router.push({ pathname: "/user-profile", params: { userId: ride.driverId._id, rideId: ride._id } })}>
+                      <Text style={[styles.detail, styles.profileLink]}>Driver: {ride.driverId?.name || "Campus Ride Driver"} · View profile</Text>
+                    </TouchableOpacity>
                     <Text style={styles.cost}>RM {Number(ride.cost).toFixed(2)}</Text>
                   </View>
                   {cancelledByDriver && <Text style={styles.cancelNotice}>The driver cancelled this ride. Your booking is no longer active.</Text>}
@@ -274,11 +276,12 @@ export default function ActivityScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#FFF9F2" },
-  content: { paddingHorizontal: 20, paddingTop: 50, paddingBottom: 25, flexGrow: 1 },
+  content: { paddingHorizontal: 20, paddingTop: 50, paddingBottom: 105, flexGrow: 1 },
   header: { marginBottom: 20 },
   sectionHeading: { marginTop: 20, marginBottom: 9 },
   sectionTitle: { fontSize: 17, fontWeight: "bold", color: "#292929" },
   sectionCaption: { fontSize: 11, color: "#888", marginTop: 3 },
+  profileLink: { color: "#A15B17", textDecorationLine: "underline" },
   emptySection: { backgroundColor: "#FFFFFF", borderRadius: 12, padding: 16, borderWidth: 1, borderColor: "#F1E7DB" },
   inlineLink: { alignSelf: "flex-start", marginTop: 7 },
   inlineLinkText: { color: "#B45E14", fontSize: 12, fontWeight: "bold" },
@@ -309,10 +312,10 @@ const styles = StyleSheet.create({
   detail: { fontSize: 11, color: "#888", marginTop: 7 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 5 },
   cost: { fontSize: 13, fontWeight: "bold", color: "#F28A24" },
-  actions: { flexDirection: "row", gap: 9, marginTop: 15 },
-  detailsButton: { flex: 1, borderWidth: 1, borderColor: "#F28A24", borderRadius: 9, paddingVertical: 10, alignItems: "center" },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },
+  detailsButton: { flex: 1, minWidth: 128, minHeight: 44, justifyContent: "center", borderWidth: 1, borderColor: "#F28A24", borderRadius: 9, paddingVertical: 10, alignItems: "center" },
   detailsText: { color: "#B45E14", fontSize: 11, fontWeight: "bold" },
-  cancelButton: { flex: 1, borderWidth: 1, borderColor: "#F4B4AE", backgroundColor: "#FFF5F4", borderRadius: 9, paddingVertical: 10, alignItems: "center", justifyContent: "center" },
+  cancelButton: { flex: 1, minWidth: 128, minHeight: 44, borderWidth: 1, borderColor: "#F4B4AE", backgroundColor: "#FFF5F4", borderRadius: 9, paddingVertical: 10, alignItems: "center", justifyContent: "center" },
   cancelText: { color: "#B42318", fontSize: 11, fontWeight: "bold" },
   cancelPublishedButton: { marginTop: 13, paddingVertical: 11, alignItems: "center", justifyContent: "center" },
 });

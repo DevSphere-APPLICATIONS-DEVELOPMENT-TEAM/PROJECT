@@ -2,7 +2,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -18,6 +17,7 @@ import { API_URL } from "../constants/api";
 type FormErrors = {
   email?: string;
   password?: string;
+  form?: string;
 };
 
 export default function LoginScreen() {
@@ -29,13 +29,6 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<FormErrors>({});
 
-  const showMessage = (title: string, message: string) => {
-    if (Platform.OS === "web") {
-      window.alert(`${title}\n\n${message}`);
-    } else {
-      Alert.alert(title, message);
-    }
-  }; 
   const handleLogin = async () => {
     const newErrors: FormErrors = {};
 
@@ -68,10 +61,26 @@ export default function LoginScreen() {
         }),
       });
 
-      const data = await response.json();
+      const responseText = await response.text();
+
+      console.log("Status:", response.status);
+      console.log("Response:", responseText);
+
+      let data;
+
+      try {
+        data = JSON.parse(responseText);
+      } catch {
+        setErrors({ form: "Unable to read the server response. Please try again." });
+        return;
+      }
 
       if (!response.ok) {
-        showMessage("Login Failed", data.message || "Invalid email or password.");
+        if (response.status === 401 || response.status === 400) {
+          setErrors({ password: "Incorrect email or password." });
+        } else {
+          setErrors({ form: data.message || "Unable to log in right now. Please try again." });
+        }
         return;
       }
 
@@ -86,7 +95,10 @@ export default function LoginScreen() {
       }
 
     } catch (error) {
-      showMessage("Connection Error", "Unable to connect to the server.");
+      console.error("Login error:", error);
+
+      setErrors({ form: "Unable to connect. Check your connection and try again." });
+
     } finally {
       setLoading(false);
     }
@@ -111,14 +123,14 @@ export default function LoginScreen() {
           <Text style={styles.label}>Email</Text>
 
           <TextInput
-            style={styles.input}
+            style={[styles.input, errors.email && styles.inputError]}
             placeholder="Enter your email"
             placeholderTextColor="#B8A99F"
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(value) => { setEmail(value); setErrors((current) => ({ ...current, email: undefined, form: undefined })); }}
           />
           {errors.email && (
             <Text style={{ color: "red", fontSize: 11, marginTop: 4 }}>
@@ -130,12 +142,12 @@ export default function LoginScreen() {
 
           <View style={styles.passwordBox}>
             <TextInput
-              style={styles.passwordInput}
+              style={[styles.passwordInput, errors.password && styles.inputError]}
               placeholder="Enter your password"
               placeholderTextColor="#B8A99F"
               secureTextEntry={!showPassword}
               value={password}
-              onChangeText={setPassword}
+              onChangeText={(value) => { setPassword(value); setErrors((current) => ({ ...current, password: undefined, form: undefined })); }}
             />
 
             <TouchableOpacity
@@ -161,6 +173,7 @@ export default function LoginScreen() {
               Forgot Password?
             </Text>
           </TouchableOpacity>
+          {errors.form && <Text style={styles.errorText}>{errors.form}</Text>}
 
           <TouchableOpacity
             style={[styles.primaryButton, loading && { opacity: 0.6 }]}
@@ -235,6 +248,15 @@ const styles = StyleSheet.create({
     backgroundColor: "#FFF4EC",
     color: "#24201D",
     fontSize: 12,
+  },
+  inputError: {
+    borderWidth: 1,
+    borderColor: "#D92D20",
+  },
+  errorText: {
+    color: "#D92D20",
+    fontSize: 11,
+    marginTop: 5,
   },
   passwordBox: {
     height: 43,

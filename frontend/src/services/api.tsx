@@ -13,6 +13,7 @@ export type ApprovedRide = {
   cost: number;
   femalePassengersOnly?: boolean;
   driverId: {
+    _id: string;
     name: string;
     profilePicture?: string | null;
   } | null;

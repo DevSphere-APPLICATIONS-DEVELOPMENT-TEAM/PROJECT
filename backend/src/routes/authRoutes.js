@@ -5,6 +5,7 @@ const {
   register,
   login,
   getProfile,
+  getPublicProfile,
   updateProfile,
   forgotPassword,
   verifyResetOTP,
@@ -19,6 +20,7 @@ router.post('/register', register);
 router.post('/login', login);
 
 router.get('/profile', authMiddleware, getProfile);
+router.get('/users/:userId', authMiddleware, getPublicProfile);
 router.put('/profile', authMiddleware, updateProfile);
 
 // Password Reset
