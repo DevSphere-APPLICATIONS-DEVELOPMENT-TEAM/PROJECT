@@ -15,6 +15,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
+import TripSafetyActions from "../components/TripSafetyActions";
 import VisualSeatPicker, {
   SEAT_LABELS,
   SeatId,
@@ -624,6 +625,18 @@ export default function RideDetailsScreen() {
             </View>
           )}
         </View>
+
+        <TripSafetyActions
+          driverName={driver?.name}
+          vehicleModel={vehicle?.vehicleModel}
+          vehicleColor={vehicle?.vehicleColor}
+          plateNumber={vehicle?.plateNumber}
+          pickup={ride.pickup}
+          destination={ride.destination}
+          departureDate={displayDepartureDate(ride)}
+          departureTime={displayDepartureTime(ride)}
+          costPerPerson={ride.cost}
+        />
 
         <Text style={styles.footerText}>
           Please check the driver and ride information before proceeding.
