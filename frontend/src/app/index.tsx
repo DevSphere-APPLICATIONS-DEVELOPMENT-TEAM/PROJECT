@@ -1,6 +1,6 @@
 
 import React, { useEffect, useRef } from "react";
-import { Animated, Easing, Image, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Image, Platform, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { StatusBar } from "expo-status-bar";
@@ -11,8 +11,8 @@ export default function StartupScreen() {
 
   useEffect(() => {
     const animation = Animated.loop(Animated.sequence([
-      Animated.timing(progress, { toValue: 1, duration: 1150, easing: Easing.inOut(Easing.ease), useNativeDriver: true }),
-      Animated.timing(progress, { toValue: 0, duration: 0, useNativeDriver: true }),
+      Animated.timing(progress, { toValue: 1, duration: 1150, easing: Easing.inOut(Easing.ease), useNativeDriver: Platform.OS !== "web" }),
+      Animated.timing(progress, { toValue: 0, duration: 0, useNativeDriver: Platform.OS !== "web" }),
     ]));
     animation.start();
     return () => animation.stop();

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { MapContainer, Marker, Polyline, TileLayer, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import "../styles/leaflet.css";
 import { VirtualStop } from "./campusMapStops";
 
 type MapMode = "campus" | "long-distance";
