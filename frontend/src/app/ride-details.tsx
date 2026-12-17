@@ -15,6 +15,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
+import VisualSeatPicker, { SeatId } from "../components/VisualSeatPicker";
 import {
   displayDepartureDate,
   displayDepartureTime,
@@ -55,6 +56,7 @@ export default function RideDetailsScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [isBooked, setIsBooked] = useState(false);
   const [isOwnRide, setIsOwnRide] = useState(false);
+  const [selectedSeat, setSelectedSeat] = useState<SeatId | null>(null);
 
   useEffect(() => {
     const fetchRideDetails = async () => {
@@ -328,6 +330,20 @@ export default function RideDetailsScreen() {
               RM {Number(ride.cost).toFixed(2)}
             </Text>
           </View>
+        </View>
+
+        {/* Select Your Seat */}
+        <View style={styles.card}>
+          <Text style={styles.sectionTitle}>Select Your Seat</Text>
+          {/* Pass enabledSeatIds here once publish-ride.tsx stores per-seat availability. */}
+          <VisualSeatPicker
+            maxSeats={ride.seats}
+            selectedSeat={selectedSeat}
+            onSelectSeat={(seatId) =>
+              setSelectedSeat((current) => (current === seatId ? null : seatId))
+            }
+            disabled={isOwnRide || isBooked || bookingLoading}
+          />
         </View>
 
         <Text style={styles.footerText}>
