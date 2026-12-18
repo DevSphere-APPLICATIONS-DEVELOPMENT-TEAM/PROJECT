@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from "react";
 import {
   View,
@@ -9,7 +8,6 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
-import { API_URL } from "../constants/api";
 
 export interface LocationResult {
   name: string;
@@ -27,6 +25,8 @@ interface LocationSearchProps {
   error?: string;
 }
 
+const PHOTON_URL = "https://photon.komoot.io/api";
+
 export default function LocationSearch({
   label,
   value,
@@ -40,47 +40,91 @@ export default function LocationSearch({
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   useEffect(() => {
-    if (value.trim().length < 2) {
+    const query = value.trim();
+    if (query.length < 2) {
       setSuggestions([]);
       setShowSuggestions(false);
       setLoading(false);
       return;
     }
 
-    let active = true;
+    const controller = new AbortController();
 
     const timer = setTimeout(async () => {
       try {
         setLoading(true);
 
-        const response = await fetch(
-          `${API_URL}/locations/search?q=${encodeURIComponent(value.trim())}`
-        );
+        const params = new URLSearchParams({
+          q: query,
+          limit: "5",
+          countrycode: "MY",
+          lat: "2.7258",
+          lon: "101.9424",
+          lang: "en",
+        });
 
-        const data = await response.json();
+        const response = await fetch(`${PHOTON_URL}?${params.toString()}`, {
+          signal: controller.signal,
+        });
 
         if (!response.ok) {
-          throw new Error(data.message || "Search failed");
+          throw new Error(`Photon error: ${response.status}`);
         }
 
-        if (active) {
-          setSuggestions(data.locations || []);
+        const data = await response.json();
+        const features = Array.isArray(data?.features) ? data.features : [];
+
+        const results: LocationResult[] = features
+          .map((feature: any) => {
+            const coords = feature?.geometry?.coordinates;
+            if (!Array.isArray(coords) || coords.length < 2) return null;
+
+            const [longitude, latitude] = coords;
+            if (typeof latitude !== "number" || typeof longitude !== "number") {
+              return null;
+            }
+
+            const props = feature?.properties ?? {};
+            const name =
+              props.name ||
+              [props.housenumber, props.street].filter(Boolean).join(" ") ||
+              props.district ||
+              props.city ||
+              "Unknown location";
+
+            const address =
+              [props.street, props.district, props.city, props.state, props.postcode]
+                .filter(Boolean)
+                .join(", ") ||
+              props.country ||
+              "Malaysia";
+
+            return {
+              name,
+              address,
+              latitude,
+              longitude,
+            };
+          })
+          .filter((item: LocationResult | null): item is LocationResult => item !== null);
+
+        if (!controller.signal.aborted) {
+          setSuggestions(results);
           setShowSuggestions(true);
         }
-      } catch (error) {
-        if (active) {
-          setSuggestions([]);
-          setShowSuggestions(false);
-        }
+      } catch (err: any) {
+        if (err?.name === "AbortError" || controller.signal.aborted) return;
+        setSuggestions([]);
+        setShowSuggestions(false);
       } finally {
-        if (active) {
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     }, 300);
 
     return () => {
-      active = false;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [value]);
@@ -112,9 +156,7 @@ export default function LocationSearch({
           }}
         />
 
-        {loading && (
-          <ActivityIndicator size="small" color="#F28A24" />
-        )}
+        {loading && <ActivityIndicator size="small" color="#F28A24" />}
       </View>
 
       {!!error && <Text style={styles.errorText}>{error}</Text>}
@@ -133,13 +175,8 @@ export default function LocationSearch({
                 style={styles.suggestionItem}
                 onPress={() => handleSelect(item)}
               >
-                <Text style={styles.locationName}>
-                  {item.name}
-                </Text>
-
-                <Text style={styles.locationAddress}>
-                  {item.address}
-                </Text>
+                <Text style={styles.locationName}>{item.name}</Text>
+                <Text style={styles.locationAddress}>{item.address}</Text>
               </TouchableOpacity>
             )}
           />
