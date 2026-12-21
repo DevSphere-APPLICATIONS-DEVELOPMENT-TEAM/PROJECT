@@ -12,6 +12,11 @@ const bookingSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    seatId: {
+      type: String,
+      enum: ['front_left', 'rear_left', 'rear_middle', 'rear_right'],
+      default: null,
+    },
     status: {
       type: String,
       enum: ['requested', 'countered', 'booked', 'rejected', 'cancelled', 'cancelled_by_driver'],

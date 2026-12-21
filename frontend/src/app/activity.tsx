@@ -12,6 +12,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NavBar from "../components/NavBar";
+import TripSafetyActions from "../components/TripSafetyActions";
 import { API_URL } from "../constants/api";
 import {
   displayDepartureDate,
@@ -32,9 +33,12 @@ type BookedRide = {
 
 type Booking = {
   _id: string;
-  status: "booked" | "cancelled_by_driver";
+  status: string;
+  seatId?: string | null;
+  currentFare?: number;
   rideId: BookedRide | null;
 };
+type IncomingBooking = { _id: string; status: string; seatId?: string; currentFare: number; passengerId?: { _id: string; name?: string }; rideId?: { pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
 
 type PublishedRide = {
   _id: string;
@@ -53,6 +57,7 @@ export default function ActivityScreen() {
   const router = useRouter();
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [publishedRides, setPublishedRides] = useState<PublishedRide[]>([]);
+  const [incomingBookings, setIncomingBookings] = useState<IncomingBooking[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cancellingRideId, setCancellingRideId] = useState<string | null>(null);
@@ -65,13 +70,15 @@ export default function ActivityScreen() {
       if (!token) throw new Error("Please log in again to view your bookings.");
 
       const headers = { Authorization: `Bearer ${token}` };
-      const [bookingResponse, ridesResponse] = await Promise.all([
+      const [bookingResponse, ridesResponse, incomingResponse] = await Promise.all([
         fetch(`${API_URL}/rides/my-bookings`, { headers }),
         fetch(`${API_URL}/rides/my-rides`, { headers }),
+        fetch(`${API_URL}/rides/incoming-bookings`, { headers }),
       ]);
-      const [bookingData, ridesData] = await Promise.all([
+      const [bookingData, ridesData, incomingData] = await Promise.all([
         bookingResponse.json(),
         ridesResponse.json(),
+        incomingResponse.json().catch(() => ({})),
       ]);
       if (!bookingResponse.ok) {
         throw new Error(bookingData.message || "Unable to load booked rides.");
@@ -81,12 +88,28 @@ export default function ActivityScreen() {
       }
       setBookings(bookingData.bookings || []);
       setPublishedRides(ridesData.rides || []);
+      setIncomingBookings(incomingResponse.ok ? incomingData.bookings || [] : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load your rides.");
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const respondToRequest = async (bookingId: string, action: "accept" | "decline") => {
+    const token = await AsyncStorage.getItem("token");
+    const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/respond`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      if (Platform.OS === "web") window.alert(data.message || "Unable to update request.");
+      else Alert.alert("Booking request", data.message || "Unable to update request.");
+      return;
+    }
+    await loadBookings();
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -216,7 +239,7 @@ export default function ActivityScreen() {
                   <View style={styles.cardTop}>
                     <Text style={styles.cardTitle}>Passenger booking</Text>
                     <Text style={[styles.bookedBadge, cancelledByDriver && styles.cancelledBadge]}>
-                      {cancelledByDriver ? "Cancelled by driver" : ride.status === "completed" ? "Completed" : "Booked"}
+                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : booking.status === "rejected" ? "Request declined" : ride.status === "completed" ? "Completed" : "Confirmed"}
                     </Text>
                   </View>
                   <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
@@ -228,7 +251,10 @@ export default function ActivityScreen() {
                     <Text style={styles.cost}>RM {Number(ride.cost).toFixed(2)}</Text>
                   </View>
                   {cancelledByDriver && <Text style={styles.cancelNotice}>The driver cancelled this ride. Your booking is no longer active.</Text>}
-                  {isActive && <View style={styles.actions}>
+                  {booking.status === "requested" && <Text style={styles.workflowHint}>Your {booking.seatId ? booking.seatId.replaceAll("_", " ") : "seat"} request is waiting for driver approval.</Text>}
+                  {booking.status === "countered" && <Text style={styles.workflowHint}>Current fare offer: RM {Number(booking.currentFare || ride.cost).toFixed(2)}. Reply to the driver in Messages to continue negotiation.</Text>}
+                  {(booking.status === "requested" || booking.status === "countered") && !!ride.driverId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: ride.driverId!._id, rideId: ride._id } } as any)}><Text style={styles.inlineLinkText}>Message driver / negotiate fare</Text></TouchableOpacity>}
+                  {isActive && booking.status !== "rejected" && <View style={styles.actions}>
                     <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/ride-details", params: { rideId: ride._id } })}>
                       <Text style={styles.detailsText}>Ride Details</Text>
                     </TouchableOpacity>
@@ -236,10 +262,26 @@ export default function ActivityScreen() {
                       {cancellingRideId === ride._id ? <ActivityIndicator color="#B42318" /> : <Text style={styles.cancelText}>Cancel Booking</Text>}
                     </TouchableOpacity>
                   </View>}
+                  {isActive && ride.tripStatus === "en_route" && <TripSafetyActions driverName={ride.driverId?.name} pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={booking.currentFare || ride.cost} />}
                   {cancelledByDriver && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
                 </View>
               );
             })}
+
+            <View style={styles.sectionHeading}>
+              <Text style={styles.sectionTitle}>Passenger requests & bookings</Text>
+              <Text style={styles.sectionCaption}>Review requests and see confirmed passenger details</Text>
+            </View>
+            {incomingBookings.length === 0 ? <View style={styles.emptySection}><Text style={styles.stateText}>No passenger requests or bookings yet.</Text></View> : incomingBookings.map((request) => (
+              <View key={request._id} style={styles.bookingCard}>
+                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "booked" ? "Confirmed" : "Pending"}</Text>
+                <Text style={styles.route}>{request.rideId?.pickup || "Pickup"} → {request.rideId?.destination || "Destination"}</Text>
+                <Text style={styles.detail}>{request.rideId?.departureDate} · {request.rideId?.departureTime} · RM {Number(request.currentFare || request.rideId?.cost || 0).toFixed(2)}</Text>
+                {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity></View>}
+                {request.status === "countered" && <Text style={styles.workflowHint}>Passenger sent a fare counteroffer. Continue negotiation in Messages.</Text>}
+                {!!request.passengerId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: request.passengerId!._id } } as any)}><Text style={styles.inlineLinkText}>Message passenger / negotiate fare</Text></TouchableOpacity>}
+              </View>
+            ))}
 
             <View style={styles.sectionHeading}>
               <Text style={styles.sectionTitle}>Published rides</Text>
@@ -264,6 +306,7 @@ export default function ActivityScreen() {
                 {ride.status === "approved" && <TouchableOpacity style={[styles.cancelButton, styles.cancelPublishedButton]} disabled={cancellingRideId !== null} onPress={() => confirmCancelPublishedRide(ride._id)}>
                   {cancellingRideId === ride._id ? <ActivityIndicator color="#B42318" /> : <Text style={styles.cancelText}>Cancel Published Ride</Text>}
                 </TouchableOpacity>}
+                {ride.status === "approved" && ride.tripStatus === "en_route" && <TripSafetyActions pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={ride.cost} />}
               </View>
             ))}
           </>
@@ -310,6 +353,7 @@ const styles = StyleSheet.create({
   route: { fontSize: 15, fontWeight: "bold", color: "#333" },
   arrow: { color: "#F28A24" },
   detail: { fontSize: 11, color: "#888", marginTop: 7 },
+  workflowHint: { marginTop: 10, color: "#7A6250", fontSize: 11, lineHeight: 16 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 5 },
   cost: { fontSize: 13, fontWeight: "bold", color: "#F28A24" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },

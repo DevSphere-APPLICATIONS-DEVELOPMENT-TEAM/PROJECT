@@ -1,12 +1,15 @@
 const Booking = require('../models/Booking');
 const Ride = require('../models/Ride');
 const User = require('../models/User');
-const { releaseLocksForCancellation } = require('../services/seatLockService');
+const { releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
+const { emitSeatUpdated } = require('../socket/socketBus');
+const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
 
 const bookRide = async (req, res) => {
   try {
     const passengerId = req.user.id;
     const { id: rideId } = req.params;
+    const { seatId } = req.body || {};
     const [ride, passenger] = await Promise.all([
       Ride.findById(rideId),
       User.findById(passengerId),
@@ -37,7 +40,10 @@ const bookRide = async (req, res) => {
     if (ride.seats < 1) {
       return res.status(409).json({ message: 'This ride has no seats available.' });
     }
-    const booking = await Booking.create({ rideId, passengerId, status: 'requested', originalFare: ride.cost, currentFare: ride.cost, lastOfferBy: 'passenger', offerHistory: [{ offeredBy: 'passenger', fare: ride.cost }] });
+    if (!SEAT_IDS.includes(seatId) || !resolveEnabledSeatIds(ride).includes(seatId)) {
+      return res.status(400).json({ message: 'Select an available passenger seat first.' });
+    }
+    const booking = await Booking.create({ rideId, passengerId, seatId, status: 'requested', originalFare: ride.cost, currentFare: ride.cost, lastOfferBy: 'passenger', offerHistory: [{ offeredBy: 'passenger', fare: ride.cost }] });
     return res.status(201).json({ message: 'Ride request sent to the driver.', booking });
   } catch (error) {
     if (error.code === 11000) return res.status(409).json({ message: 'You already requested this ride.' });
@@ -111,7 +117,7 @@ const getMyBookingForRide = async (req, res) => {
       rideId: req.params.id,
       passengerId: req.user.id,
       status: { $in: ['requested', 'countered', 'booked'] },
-    }).select('_id status currentFare originalFare lastOfferBy');
+    }).select('_id status currentFare originalFare lastOfferBy seatId');
 
     return res.status(200).json({ booking });
   } catch (error) {
@@ -122,7 +128,7 @@ const getMyBookingForRide = async (req, res) => {
 const getIncomingBookings = async (req, res) => {
   try {
     const rides = await Ride.find({ driverId: req.user.id }).select('_id');
-    const bookings = await Booking.find({ rideId: { $in: rides.map((ride) => ride._id) }, status: { $in: ['requested', 'countered'] } })
+    const bookings = await Booking.find({ rideId: { $in: rides.map((ride) => ride._id) }, status: { $in: ['requested', 'countered', 'booked'] } })
       .populate('passengerId', 'name profilePicture').populate('rideId', 'pickup destination departureDate departureTime cost').sort({ createdAt: 1 });
     return res.status(200).json({ bookings });
   } catch (error) { return res.status(500).json({ message: error.message }); }
@@ -151,10 +157,19 @@ const respondToBooking = async (req, res) => {
       booking.status = 'countered';
       booking.offerHistory.push({ offeredBy: booking.lastOfferBy, fare: booking.currentFare });
     } else if (action === 'accept') {
-      if (isDriver && booking.status !== 'requested') return res.status(409).json({ message: 'Respond to the passenger’s latest offer first.' });
+      if (isDriver && booking.status === 'countered' && booking.lastOfferBy === 'driver') return res.status(409).json({ message: 'Wait for the passenger to respond to your latest offer.' });
       if (isPassenger && booking.lastOfferBy !== 'driver') return res.status(409).json({ message: 'There is no driver offer to accept.' });
-      const reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 } }, { $inc: { seats: -1 } }, { new: true });
+      let reserved;
+      if (booking.seatId) {
+        const ride = await Ride.findById(booking.rideId._id).lean();
+        if (!ride || !resolveEnabledSeatIds(ride).includes(booking.seatId)) return res.status(409).json({ message: 'The requested seat is no longer available.' });
+        if (!Array.isArray(ride.seatLocks) || ride.seatLocks.length < 4) await ensureSeatLocksSeeded(ride._id, ride.seatLocks);
+        reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 }, seatLocks: { $elemMatch: { seatId: booking.seatId, status: 'available' } } }, { $inc: { seats: -1 }, $set: { 'seatLocks.$[seat].status': 'booked', 'seatLocks.$[seat].userId': booking.passengerId, 'seatLocks.$[seat].bookingId': booking._id, 'seatLocks.$[seat].holdExpiresAt': null } }, { new: true, arrayFilters: [{ 'seat.seatId': booking.seatId }] });
+      } else {
+        reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 } }, { $inc: { seats: -1 } }, { new: true });
+      }
       if (!reserved) return res.status(409).json({ message: 'No seats remain on this ride.' });
+      if (booking.seatId) emitSeatUpdated(booking.rideId._id, buildSeatSnapshot(reserved));
       booking.status = 'booked';
     } else return res.status(400).json({ message: 'Choose accept, decline, or counter.' });
 

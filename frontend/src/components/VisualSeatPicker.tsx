@@ -33,6 +33,7 @@ type VisualSeatPickerProps = {
   selectedSeat: SeatId | null;
   onSelectSeat: (seatId: SeatId) => void;
   disabled?: boolean;
+  disabledMessage?: string;
 };
 
 const LEGEND_ITEMS: { key: string; label: string; swatchStyle: ViewStyle }[] = [
@@ -51,6 +52,7 @@ export default function VisualSeatPicker({
   selectedSeat,
   onSelectSeat,
   disabled = false,
+  disabledMessage,
 }: VisualSeatPickerProps) {
   const clampedMaxSeats = useMemo(() => {
     const parsed = Number.isFinite(maxSeats) ? Math.floor(maxSeats) : 4;
@@ -241,7 +243,9 @@ export default function VisualSeatPicker({
           </Text>
         ) : (
           <Text style={styles.summaryMuted}>
-            {hasAnyAvailableSeat
+            {disabled && disabledMessage
+              ? disabledMessage
+              : hasAnyAvailableSeat
               ? "Tap an available seat above"
               : "No passenger seats available on this ride"}
           </Text>

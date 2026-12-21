@@ -7,15 +7,12 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Alert,
   TouchableOpacity,
-  Platform,
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
-import TripSafetyActions from "../components/TripSafetyActions";
 import VisualSeatPicker, {
   SEAT_LABELS,
   SeatId,
@@ -60,6 +57,8 @@ export default function RideDetailsScreen() {
   const [error, setError] = useState("");
   const [bookingLoading, setBookingLoading] = useState(false);
   const [isBooked, setIsBooked] = useState(false);
+  const [bookingStatus, setBookingStatus] = useState("");
+  const [requestError, setRequestError] = useState("");
   const [isOwnRide, setIsOwnRide] = useState(false);
   const [currentUserId, setCurrentUserId] = useState("");
   const [selectedSeat, setSelectedSeat] = useState<SeatId | null>(null);
@@ -176,6 +175,7 @@ export default function RideDetailsScreen() {
         if (bookingResponse.ok) {
           const bookingData = await bookingResponse.json();
           setIsBooked(Boolean(bookingData.booking));
+          setBookingStatus(bookingData.booking?.status || "");
         }
       } catch (err) {
         setError(
@@ -226,9 +226,14 @@ export default function RideDetailsScreen() {
       router.push("/activity" as any);
       return;
     }
+    if (!selectedSeat) {
+      setRequestError("Select an available seat before sending your request.");
+      return;
+    }
 
     try {
       setBookingLoading(true);
+      setRequestError("");
       const token = await AsyncStorage.getItem("token");
       if (!token) throw new Error("Please log in again.");
 
@@ -238,6 +243,7 @@ export default function RideDetailsScreen() {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
+        body: JSON.stringify({ seatId: selectedSeat }),
       });
       const data = await response.json();
 
@@ -246,16 +252,11 @@ export default function RideDetailsScreen() {
       }
 
       setIsBooked(true);
-      setRide((current) =>
-        current ? { ...current, seats: Math.max(0, current.seats - 1) } : current
-      );
-      const message = "Your booking is saved. You can view or cancel it in Activity.";
-      if (Platform.OS === "web") window.alert(message);
-      else Alert.alert("Ride booked", message);
+      setBookingStatus("requested");
+      setSelectedSeat(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unable to book this ride.";
-      if (Platform.OS === "web") window.alert(message);
-      else Alert.alert("Booking failed", message);
+      setRequestError(message);
     } finally {
       setBookingLoading(false);
     }
@@ -448,6 +449,11 @@ export default function RideDetailsScreen() {
               setSelectedSeat((current) => (current === seatId ? null : seatId));
             }}
             disabled={isOwnRide || actionLoading || bookingLoading}
+            disabledMessage={
+              isOwnRide
+                ? "You published this ride. Passengers can select the available seats."
+                : "Seat selection is temporarily unavailable. Please wait and try again."
+            }
           />
 
           {seatError ? (
@@ -460,7 +466,7 @@ export default function RideDetailsScreen() {
           ) : null}
 
           {!isOwnRide ? (
-            <View style={styles.seatActionsPanel}>
+            <View style={[styles.seatActionsPanel, styles.passengerLegacySeatActions]}>
               {myHeldSeat ? (
                 <View style={styles.myHoldCard}>
                   <View style={styles.myHoldHeader}>
@@ -626,18 +632,6 @@ export default function RideDetailsScreen() {
           )}
         </View>
 
-        <TripSafetyActions
-          driverName={driver?.name}
-          vehicleModel={vehicle?.vehicleModel}
-          vehicleColor={vehicle?.vehicleColor}
-          plateNumber={vehicle?.plateNumber}
-          pickup={ride.pickup}
-          destination={ride.destination}
-          departureDate={displayDepartureDate(ride)}
-          departureTime={displayDepartureTime(ride)}
-          costPerPerson={ride.cost}
-        />
-
         <Text style={styles.footerText}>
           Please check the driver and ride information before proceeding.
         </Text>
@@ -645,8 +639,9 @@ export default function RideDetailsScreen() {
 
       {!isOwnRide && (
         <View style={styles.bookingFooter}>
+          {!!requestError && <Text style={styles.requestError}>{requestError}</Text>}
           <TouchableOpacity
-            style={[styles.bookButton, bookingLoading && styles.bookButtonDisabled]}
+            style={[styles.bookButton, (bookingLoading || (isBooked && bookingStatus !== "requested" && bookingStatus !== "countered")) && styles.bookButtonDisabled]}
             onPress={handleBookRide}
             disabled={bookingLoading || (!isBooked && ride.seats < 1)}
             accessibilityRole="button"
@@ -656,10 +651,10 @@ export default function RideDetailsScreen() {
             ) : (
               <Text style={styles.bookButtonText}>
                 {isBooked
-                  ? "Booked — View Activity"
+                  ? `${bookingStatus === "booked" ? "Approved" : bookingStatus === "rejected" ? "Rejected" : "Request sent"} — View Activity`
                   : ride.seats < 1
                   ? "No Seats Available"
-                  : "Book This Ride"}
+                  : "Send Ride Request"}
               </Text>
             )}
           </TouchableOpacity>
@@ -874,6 +869,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: "#F1E7DB",
   },
+  requestError: { color: "#A8322A", fontSize: 12, marginBottom: 9, textAlign: "center" },
   bookButton: {
     height: 48,
     borderRadius: 12,
@@ -963,6 +959,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
     gap: 10,
   },
+  passengerLegacySeatActions: { display: "none" },
   holdSeatButton: {
     height: 44,
     borderRadius: 10,
