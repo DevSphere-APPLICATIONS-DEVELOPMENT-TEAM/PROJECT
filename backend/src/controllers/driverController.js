@@ -278,6 +278,27 @@ const rejectApplication = async (req, res) => {
   }
 };
 
+const updateDuitNowQr = async (req, res) => {
+  try {
+    const qrUrl = String(req.body?.duitnow_qr_url || '').trim();
+    if (!qrUrl) return res.status(400).json({ message: 'Choose a DuitNow QR image first.' });
+    const isDataImage = /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i.test(qrUrl);
+    const isHttpsUrl = /^https:\/\//i.test(qrUrl);
+    if ((!isDataImage && !isHttpsUrl) || qrUrl.length > 7_000_000) {
+      return res.status(400).json({ message: 'Use a PNG, JPG, or WebP QR image under 5 MB.' });
+    }
+    const application = await DriverApplication.findOne({ userId: req.user.id });
+    if (!application || !['pending', 'approved'].includes(application.status)) {
+      return res.status(403).json({ message: 'Submit a driver application before adding a payment QR.' });
+    }
+    application.duitnow_qr_url = qrUrl;
+    await application.save();
+    return res.status(200).json({ message: 'DuitNow QR saved.', duitnow_qr_url: application.duitnow_qr_url });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to save the DuitNow QR.' });
+  }
+};
+
 module.exports = {
   saveDraft,
   submitApplication,
@@ -285,4 +306,5 @@ module.exports = {
   getPendingApplications,
   approveApplication,
   rejectApplication,
+  updateDuitNowQr,
 };

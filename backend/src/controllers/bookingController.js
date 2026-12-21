@@ -1,6 +1,7 @@
 const Booking = require('../models/Booking');
 const Ride = require('../models/Ride');
 const User = require('../models/User');
+const DriverApplication = require('../models/DriverApplication');
 const { releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
 const { emitSeatUpdated } = require('../socket/socketBus');
 const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
@@ -34,7 +35,7 @@ const bookRide = async (req, res) => {
     }
 
     const existingBooking = await Booking.findOne({ rideId, passengerId });
-    if (existingBooking && ['requested', 'countered', 'booked'].includes(existingBooking.status)) {
+    if (existingBooking && ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'].includes(existingBooking.status)) {
       return res.status(409).json({ message: 'You already have an active request or booking for this ride.' });
     }
     if (ride.seats < 1) {
@@ -55,7 +56,7 @@ const getMyBookings = async (req, res) => {
   try {
     const bookings = await Booking.find({
       passengerId: req.user.id,
-      status: { $in: ['requested', 'countered', 'booked', 'rejected', 'cancelled', 'cancelled_by_driver'] },
+      status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver'] },
     })
       .populate({
         path: 'rideId',
@@ -63,7 +64,16 @@ const getMyBookings = async (req, res) => {
       })
       .sort({ createdAt: -1 });
 
-    return res.status(200).json({ bookings });
+    const driverIds = bookings.map((booking) => booking.rideId?.driverId?._id).filter(Boolean);
+    const driverProfiles = await DriverApplication.find({ userId: { $in: driverIds } }).select('userId duitnow_qr_url').lean();
+    const qrByDriverId = new Map(driverProfiles.map((profile) => [String(profile.userId), profile.duitnow_qr_url || '']));
+    const bookingsWithQr = bookings.map((booking) => {
+      const item = booking.toObject();
+      const driverId = item.rideId?.driverId?._id;
+      return { ...item, driverQrUrl: driverId ? qrByDriverId.get(String(driverId)) || '' : '' };
+    });
+
+    return res.status(200).json({ bookings: bookingsWithQr });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
@@ -80,14 +90,14 @@ const cancelBooking = async (req, res) => {
       return res.status(400).json({ message: 'Bookings cannot be cancelled after departure.' });
     }
 
-    const existing = await Booking.findOne({ rideId: req.params.id, passengerId: req.user.id, status: { $in: ['requested', 'countered', 'booked'] } });
+    const existing = await Booking.findOne({ rideId: req.params.id, passengerId: req.user.id, status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] } });
     if (!existing) return res.status(404).json({ message: 'Active ride request not found.' });
-    const wasBooked = existing.status === 'booked';
+    const wasBooked = ['APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'].includes(existing.status);
     const booking = await Booking.findOneAndUpdate(
       {
         rideId: req.params.id,
         passengerId: req.user.id,
-        status: { $in: ['requested', 'countered', 'booked'] },
+        status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] },
       },
       { $set: { status: 'cancelled', cancelledAt: new Date() } },
       { new: true }
@@ -116,8 +126,8 @@ const getMyBookingForRide = async (req, res) => {
     const booking = await Booking.findOne({
       rideId: req.params.id,
       passengerId: req.user.id,
-      status: { $in: ['requested', 'countered', 'booked'] },
-    }).select('_id status currentFare originalFare lastOfferBy seatId');
+      status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] },
+    }).select('_id status currentFare originalFare lastOfferBy seatId payment_method payment_status payment_proof_url');
 
     return res.status(200).json({ booking });
   } catch (error) {
@@ -128,7 +138,7 @@ const getMyBookingForRide = async (req, res) => {
 const getIncomingBookings = async (req, res) => {
   try {
     const rides = await Ride.find({ driverId: req.user.id }).select('_id');
-    const bookings = await Booking.find({ rideId: { $in: rides.map((ride) => ride._id) }, status: { $in: ['requested', 'countered', 'booked'] } })
+    const bookings = await Booking.find({ rideId: { $in: rides.map((ride) => ride._id) }, status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] } })
       .populate('passengerId', 'name profilePicture').populate('rideId', 'pickup destination departureDate departureTime cost').sort({ createdAt: 1 });
     return res.status(200).json({ bookings });
   } catch (error) { return res.status(500).json({ message: error.message }); }
@@ -170,7 +180,7 @@ const respondToBooking = async (req, res) => {
       }
       if (!reserved) return res.status(409).json({ message: 'No seats remain on this ride.' });
       if (booking.seatId) emitSeatUpdated(booking.rideId._id, buildSeatSnapshot(reserved));
-      booking.status = 'booked';
+      booking.status = 'APPROVED';
     } else return res.status(400).json({ message: 'Choose accept, decline, or counter.' });
 
     await booking.save();
@@ -178,4 +188,79 @@ const respondToBooking = async (req, res) => {
   } catch (error) { return res.status(500).json({ message: error.message }); }
 };
 
-module.exports = { bookRide, getMyBookings, cancelBooking, getMyBookingForRide, getIncomingBookings, respondToBooking };
+const selectPaymentMethod = async (req, res) => {
+  try {
+    const { payment_method: method } = req.body || {};
+    if (!['CASH', 'ONLINE'].includes(method)) {
+      return res.status(400).json({ message: 'Choose cash or online payment.' });
+    }
+
+    const booking = await Booking.findOne({ _id: req.params.id, passengerId: req.user.id });
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (booking.status !== 'APPROVED') {
+      return res.status(409).json({ message: 'The driver must approve this request before payment.' });
+    }
+
+    if (method === 'CASH') {
+      booking.payment_method = 'CASH';
+      booking.payment_status = 'UNPAID';
+      booking.payment_proof_url = null;
+      booking.status = 'CONFIRMED';
+      await booking.save();
+      return res.status(200).json({ booking, message: 'Cash selected. Your booking is confirmed.' });
+    }
+
+    const ride = await Ride.findById(booking.rideId).select('driverId');
+    const driverProfile = ride ? await DriverApplication.findOne({ userId: ride.driverId }).select('duitnow_qr_url') : null;
+    if (!driverProfile?.duitnow_qr_url) {
+      return res.status(409).json({ message: 'The driver has not added a DuitNow QR code. Choose cash or contact the driver.' });
+    }
+    booking.payment_method = 'ONLINE';
+    booking.payment_status = 'UNPAID';
+    booking.payment_proof_url = null;
+    await booking.save();
+    return res.status(200).json({ booking, driver_qr_url: driverProfile.duitnow_qr_url, agreed_fare: booking.currentFare });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to select payment method.' });
+  }
+};
+
+const submitPayment = async (req, res) => {
+  try {
+    const proofUrl = String(req.body?.payment_proof_url || '').trim();
+    const validImage = /^data:image\/(png|jpe?g|webp);base64,[a-z0-9+/=]+$/i.test(proofUrl) || /^https:\/\//i.test(proofUrl);
+    if (!validImage || proofUrl.length > 7_000_000) return res.status(400).json({ message: 'Upload a valid payment receipt image under 5 MB.' });
+    const booking = await Booking.findOne({ _id: req.params.id, passengerId: req.user.id });
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (booking.status !== 'APPROVED' || booking.payment_method !== 'ONLINE') {
+      return res.status(409).json({ message: 'Choose Online payment after driver approval before submitting proof.' });
+    }
+    booking.payment_proof_url = proofUrl;
+    booking.payment_status = 'AWAITING_CONFIRMATION';
+    await booking.save();
+    return res.status(200).json({ message: 'Payment proof sent to the driver.', booking });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to submit payment proof.' });
+  }
+};
+
+const verifyPayment = async (req, res) => {
+  try {
+    const { decision } = req.body || {};
+    if (!['confirm', 'reject'].includes(decision)) return res.status(400).json({ message: 'Choose Confirm Received or Not Received.' });
+    const booking = await Booking.findById(req.params.id).populate('rideId');
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can verify payment.' });
+    if (booking.status !== 'APPROVED' || booking.payment_method !== 'ONLINE' || booking.payment_status !== 'AWAITING_CONFIRMATION') {
+      return res.status(409).json({ message: 'There is no submitted online payment to verify.' });
+    }
+    booking.payment_status = decision === 'confirm' ? 'PAID' : 'REJECTED';
+    if (decision === 'confirm') booking.status = 'CONFIRMED';
+    await booking.save();
+    return res.status(200).json({ booking, message: decision === 'confirm' ? 'Payment confirmed.' : 'Payment marked as not received.' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to verify payment.' });
+  }
+};
+
+module.exports = { bookRide, getMyBookings, cancelBooking, getMyBookingForRide, getIncomingBookings, respondToBooking, selectPaymentMethod, submitPayment, verifyPayment };

@@ -19,11 +19,14 @@ const bookingSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['requested', 'countered', 'booked', 'rejected', 'cancelled', 'cancelled_by_driver'],
+      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver'],
       default: 'requested',
     },
     originalFare: { type: Number, required: true },
     currentFare: { type: Number, required: true },
+    payment_method: { type: String, enum: ['CASH', 'ONLINE'], default: null },
+    payment_status: { type: String, enum: ['UNPAID', 'AWAITING_CONFIRMATION', 'PAID', 'REJECTED'], default: 'UNPAID' },
+    payment_proof_url: { type: String, default: null },
     lastOfferBy: { type: String, enum: ['passenger', 'driver'], default: 'passenger' },
     offerHistory: [{
       offeredBy: { type: String, enum: ['passenger', 'driver'], required: true },

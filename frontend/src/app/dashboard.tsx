@@ -95,7 +95,7 @@ export default function HomeScreen() {
 
       if (bookingResponse.ok) {
         (Array.isArray(bookingData.bookings) ? bookingData.bookings as Booking[] : [])
-          .filter((booking) => booking.status === "booked" && booking.rideId?.status === "approved")
+          .filter((booking) => ["booked", "CONFIRMED"].includes(booking.status) && booking.rideId?.status === "approved")
           .forEach((booking) => { if (booking.rideId) candidates.push({ ...booking.rideId, mode: "booked" }); });
       }
       if (ridesResponse.ok) {

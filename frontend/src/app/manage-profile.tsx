@@ -14,6 +14,7 @@ import {
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import BackButton from "../components/BackButton";
 import { API_URL } from "../constants/api";
 import { Picker } from "@react-native-picker/picker";
@@ -35,6 +36,9 @@ export default function ManageProfile() {
   const [plateNumber, setPlateNumber] = useState("");
   const [licenseNumber, setLicenseNumber] = useState("");
   const [showDriverForm, setShowDriverForm] = useState(false);
+  const [duitnowQrUrl, setDuitnowQrUrl] = useState<string | null>(null);
+  const [duitnowQrChanged, setDuitnowQrChanged] = useState(false);
+  const [duitnowQrError, setDuitnowQrError] = useState("");
 
   const [errors, setErrors] = useState({
     name: "",
@@ -86,6 +90,7 @@ export default function ManageProfile() {
             setVehicleColor(application.vehicleColor || "");
             setPlateNumber(application.plateNumber || "");
             setLicenseNumber(application.licenseNumber || "");
+            setDuitnowQrUrl(application.duitnow_qr_url || null);
             setApplicationStatus(application.status);
             setIsDriver(true);
           }
@@ -135,6 +140,29 @@ export default function ManageProfile() {
     setProfileImage(null);
     setProfileImageBase64(null);
     setPhotoChanged(true);
+  };
+
+  const handlePickDuitNowQr = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setDuitnowQrError("Allow photo access to choose your DuitNow QR.");
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.8 });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const processed = await ImageManipulator.manipulateAsync(
+        result.assets[0].uri,
+        [{ resize: { width: 900 } }],
+        { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+      );
+      if (!processed.base64) throw new Error("Could not read the selected QR image.");
+      setDuitnowQrUrl(`data:image/jpeg;base64,${processed.base64}`);
+      setDuitnowQrChanged(true);
+      setDuitnowQrError("");
+    } catch (error) {
+      setDuitnowQrError(error instanceof Error ? error.message : "Unable to select the QR image.");
+    }
   };
 
   const validateForm = () => {
@@ -228,6 +256,16 @@ export default function ManageProfile() {
 
       if (!profileResponse.ok) {
         throw new Error(profileData.message || "Profile update failed.");
+      }
+
+      if (isDriver && applicationStatus && duitnowQrChanged && duitnowQrUrl) {
+        const qrResponse = await fetch(`${API_URL}/driver/qr`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ duitnow_qr_url: duitnowQrUrl }),
+        });
+        const qrData = await qrResponse.json();
+        if (!qrResponse.ok) throw new Error(qrData.message || "Unable to save your DuitNow QR.");
       }
 
       let newApplicationStatus = applicationStatus;
@@ -396,6 +434,18 @@ export default function ManageProfile() {
 
         {!!errors.gender && (
           <Text style={styles.errorText}>{errors.gender}</Text>
+        )}
+
+        {isDriver && (applicationStatus === "approved" || applicationStatus === "pending") && (
+          <View style={styles.qrSection}>
+            <Text style={styles.sectionTitle}>DuitNow QR</Text>
+            <Text style={styles.helperText}>Passengers can use this static QR after you approve their booking request.</Text>
+            {duitnowQrUrl ? <Image source={{ uri: duitnowQrUrl }} style={styles.qrPreview} resizeMode="contain" /> : <Text style={styles.helperText}>No QR uploaded yet.</Text>}
+            <TouchableOpacity style={styles.changeButton} onPress={handlePickDuitNowQr}>
+              <Text style={styles.changeText}>{duitnowQrUrl ? "Replace DuitNow QR" : "Upload DuitNow QR"}</Text>
+            </TouchableOpacity>
+            {!!duitnowQrError && <Text style={styles.errorText}>{duitnowQrError}</Text>}
+          </View>
         )}
 
         {!!errors.gender && (
@@ -611,6 +661,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "bold",
   },
+  qrSection: { marginTop: 22, padding: 14, borderRadius: 12, backgroundColor: "#FFF8F0", borderWidth: 1, borderColor: "#F1E2D3" },
+  qrPreview: { width: 190, height: 190, alignSelf: "center", backgroundColor: "#FFFFFF", borderRadius: 10, marginTop: 12 },
   rejectedText: {
     color: "#D32F2F",
     fontSize: 12,

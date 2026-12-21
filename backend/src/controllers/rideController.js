@@ -212,6 +212,7 @@ const getRideDetails = async (req, res) => {
         vehicleModel: driverApplication.vehicleModel,
         vehicleColor: driverApplication.vehicleColor,
         plateNumber: driverApplication.plateNumber,
+        duitnow_qr_url: driverApplication.duitnow_qr_url || '',
       },
     });
   } catch (error) {
@@ -266,7 +267,7 @@ const cancelRide = async (req, res) => {
     // Keep a cancellation record on each booking so passengers see the update
     // in Activity the next time they open the app.
     await Booking.updateMany(
-      { rideId: ride._id, status: 'booked' },
+      { rideId: ride._id, status: { $in: ['APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] } },
       { $set: { status: 'cancelled_by_driver', cancelledAt: new Date() } }
     );
 

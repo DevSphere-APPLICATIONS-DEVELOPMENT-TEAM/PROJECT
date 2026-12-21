@@ -2,6 +2,7 @@ import React, { useCallback, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Platform,
   ScrollView,
   StyleSheet,
@@ -13,6 +14,8 @@ import { useFocusEffect, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NavBar from "../components/NavBar";
 import TripSafetyActions from "../components/TripSafetyActions";
+import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { API_URL } from "../constants/api";
 import {
   displayDepartureDate,
@@ -36,9 +39,13 @@ type Booking = {
   status: string;
   seatId?: string | null;
   currentFare?: number;
+  payment_method?: "CASH" | "ONLINE" | null;
+  payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED";
+  payment_proof_url?: string | null;
+  driverQrUrl?: string;
   rideId: BookedRide | null;
 };
-type IncomingBooking = { _id: string; status: string; seatId?: string; currentFare: number; passengerId?: { _id: string; name?: string }; rideId?: { pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
+type IncomingBooking = { _id: string; status: string; seatId?: string; currentFare: number; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerId?: { _id: string; name?: string }; rideId?: { pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
 
 type PublishedRide = {
   _id: string;
@@ -61,6 +68,10 @@ export default function ActivityScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [cancellingRideId, setCancellingRideId] = useState<string | null>(null);
+  const [paymentActionId, setPaymentActionId] = useState<string | null>(null);
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentErrorBookingId, setPaymentErrorBookingId] = useState<string | null>(null);
+  const [receiptDrafts, setReceiptDrafts] = useState<Record<string, string>>({});
 
   const loadBookings = useCallback(async () => {
     try {
@@ -109,6 +120,84 @@ export default function ActivityScreen() {
       return;
     }
     await loadBookings();
+  };
+
+  const choosePayment = async (bookingId: string, method: "CASH" | "ONLINE") => {
+    try {
+      setPaymentActionId(bookingId);
+      setPaymentError("");
+      setPaymentErrorBookingId(null);
+      const token = await AsyncStorage.getItem("token");
+      if (!token) throw new Error("Please log in again.");
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/payment-method`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ payment_method: method }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to start payment.");
+      setBookings((items) => items.map((item) => item._id === bookingId ? { ...item, ...data.booking, driverQrUrl: data.driver_qr_url || item.driverQrUrl } : item));
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to start payment.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
+  const chooseReceipt = async (bookingId: string) => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error("Allow photo access to select your payment receipt.");
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.8 });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const processed = await ImageManipulator.manipulateAsync(result.assets[0].uri, [{ resize: { width: 900 } }], { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true });
+      if (!processed.base64) throw new Error("Could not read the selected receipt image.");
+      setReceiptDrafts((items) => ({ ...items, [bookingId]: `data:image/jpeg;base64,${processed.base64}` }));
+      setPaymentError("");
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to select the receipt image.");
+      setPaymentErrorBookingId(bookingId);
+    }
+  };
+
+  const submitReceipt = async (bookingId: string) => {
+    const proof = receiptDrafts[bookingId];
+    if (!proof) {
+      setPaymentError("Upload a receipt screenshot first.");
+      setPaymentErrorBookingId(bookingId);
+      return;
+    }
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/submit-payment`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ payment_proof_url: proof }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to submit payment proof.");
+      setReceiptDrafts((items) => { const next = { ...items }; delete next[bookingId]; return next; });
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to submit payment proof.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
+  const verifyPayment = async (bookingId: string, decision: "confirm" | "reject") => {
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/verify-payment`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ decision }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to update payment status.");
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to update payment status.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
   };
 
   useFocusEffect(
@@ -239,7 +328,7 @@ export default function ActivityScreen() {
                   <View style={styles.cardTop}>
                     <Text style={styles.cardTitle}>Passenger booking</Text>
                     <Text style={[styles.bookedBadge, cancelledByDriver && styles.cancelledBadge]}>
-                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : booking.status === "rejected" ? "Request declined" : ride.status === "completed" ? "Completed" : "Confirmed"}
+                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : ["APPROVED", "approved_pending_payment"].includes(booking.status) ? "Awaiting payment" : booking.status === "rejected" ? "Request declined" : ride.status === "completed" ? "Completed" : "Confirmed"}
                     </Text>
                   </View>
                   <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
@@ -253,6 +342,25 @@ export default function ActivityScreen() {
                   {cancelledByDriver && <Text style={styles.cancelNotice}>The driver cancelled this ride. Your booking is no longer active.</Text>}
                   {booking.status === "requested" && <Text style={styles.workflowHint}>Your {booking.seatId ? booking.seatId.replaceAll("_", " ") : "seat"} request is waiting for driver approval.</Text>}
                   {booking.status === "countered" && <Text style={styles.workflowHint}>Current fare offer: RM {Number(booking.currentFare || ride.cost).toFixed(2)}. Reply to the driver in Messages to continue negotiation.</Text>}
+                  {["APPROVED", "approved_pending_payment"].includes(booking.status) && <View style={styles.paymentPanel}>
+                    <Text style={styles.paymentTitle}>Driver approved your seat · agreed fare RM {Number(booking.currentFare || ride.cost).toFixed(2)}</Text>
+                    {booking.payment_status === "AWAITING_CONFIRMATION" && <Text style={styles.workflowHint}>Awaiting Driver Confirmation. The driver is checking your payment proof.</Text>}
+                    {booking.payment_status === "REJECTED" && <Text style={styles.paymentError}>Payment was not received. You can retry with QR or switch to cash.</Text>}
+                    {paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
+                    {booking.payment_method === "ONLINE" && booking.payment_status !== "AWAITING_CONFIRMATION" && booking.driverQrUrl && <Image source={{ uri: booking.driverQrUrl }} style={styles.qrImage} resizeMode="contain" />}
+                    {booking.payment_method === "ONLINE" && booking.payment_status !== "AWAITING_CONFIRMATION" && <>
+                      {receiptDrafts[booking._id] ? <Image source={{ uri: receiptDrafts[booking._id] }} style={styles.receiptPreview} resizeMode="contain" /> : null}
+                      <View style={styles.actions}>
+                        <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => chooseReceipt(booking._id)}><Text style={styles.detailsText}>{receiptDrafts[booking._id] ? "Replace receipt screenshot" : "Upload receipt screenshot"}</Text></TouchableOpacity>
+                        <TouchableOpacity disabled={paymentActionId === booking._id || !receiptDrafts[booking._id]} style={[styles.detailsButton, !receiptDrafts[booking._id] && styles.disabledButton]} onPress={() => submitReceipt(booking._id)}><Text style={styles.detailsText}>{paymentActionId === booking._id ? "Sending…" : "I Have Paid"}</Text></TouchableOpacity>
+                      </View>
+                    </>}
+                    {booking.payment_status !== "AWAITING_CONFIRMATION" && <View style={styles.actions}>
+                      {(booking.payment_method !== "CASH" || booking.payment_status === "REJECTED") && <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => choosePayment(booking._id, "CASH")}><Text style={styles.detailsText}>Choose Cash</Text></TouchableOpacity>}
+                      {(booking.payment_method !== "ONLINE" || booking.payment_status === "REJECTED") && <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => choosePayment(booking._id, "ONLINE")}><Text style={styles.detailsText}>Pay by DuitNow QR</Text></TouchableOpacity>}
+                    </View>}
+                  </View>}
+                  {booking.status === "CONFIRMED" && <Text style={styles.workflowHint}>Booking confirmed · {booking.payment_method === "CASH" ? "cash payment" : "DuitNow payment received"}</Text>}
                   {(booking.status === "requested" || booking.status === "countered") && !!ride.driverId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: ride.driverId!._id, rideId: ride._id } } as any)}><Text style={styles.inlineLinkText}>Message driver / negotiate fare</Text></TouchableOpacity>}
                   {isActive && booking.status !== "rejected" && <View style={styles.actions}>
                     <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/ride-details", params: { rideId: ride._id } })}>
@@ -274,11 +382,13 @@ export default function ActivityScreen() {
             </View>
             {incomingBookings.length === 0 ? <View style={styles.emptySection}><Text style={styles.stateText}>No passenger requests or bookings yet.</Text></View> : incomingBookings.map((request) => (
               <View key={request._id} style={styles.bookingCard}>
-                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "booked" ? "Confirmed" : "Pending"}</Text>
+                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? "Confirmed" : request.status === "APPROVED" ? "Approved" : "Pending"}</Text>
                 <Text style={styles.route}>{request.rideId?.pickup || "Pickup"} → {request.rideId?.destination || "Destination"}</Text>
                 <Text style={styles.detail}>{request.rideId?.departureDate} · {request.rideId?.departureTime} · RM {Number(request.currentFare || request.rideId?.cost || 0).toFixed(2)}</Text>
                 {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity></View>}
                 {request.status === "countered" && <Text style={styles.workflowHint}>Passenger sent a fare counteroffer. Continue negotiation in Messages.</Text>}
+                {request.payment_status === "AWAITING_CONFIRMATION" && request.payment_proof_url && <><Text style={styles.workflowHint}>Online payment proof submitted. Verify the transfer against your DuitNow account.</Text><Image source={{ uri: request.payment_proof_url }} style={styles.receiptPreview} resizeMode="contain" /><View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => verifyPayment(request._id, "confirm")}><Text style={styles.detailsText}>Confirm Received</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => verifyPayment(request._id, "reject")}><Text style={styles.cancelText}>Not Received</Text></TouchableOpacity></View></>}
+                {paymentError && paymentErrorBookingId === request._id && <Text style={styles.paymentError}>{paymentError}</Text>}
                 {!!request.passengerId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: request.passengerId!._id } } as any)}><Text style={styles.inlineLinkText}>Message passenger / negotiate fare</Text></TouchableOpacity>}
               </View>
             ))}
@@ -354,6 +464,12 @@ const styles = StyleSheet.create({
   arrow: { color: "#F28A24" },
   detail: { fontSize: 11, color: "#888", marginTop: 7 },
   workflowHint: { marginTop: 10, color: "#7A6250", fontSize: 11, lineHeight: 16 },
+  paymentPanel: { marginTop: 12, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#F1E2D3", backgroundColor: "#FFF8F0" },
+  paymentTitle: { color: "#514234", fontSize: 12, fontWeight: "700" },
+  paymentError: { marginTop: 8, color: "#A8322A", fontSize: 11, lineHeight: 16 },
+  qrImage: { width: 220, height: 220, maxWidth: "100%", alignSelf: "center", marginTop: 12, backgroundColor: "#FFFFFF", borderRadius: 10 },
+  receiptPreview: { width: "100%", height: 220, marginTop: 10, backgroundColor: "#FFFFFF", borderRadius: 10 },
+  disabledButton: { opacity: 0.5 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 5 },
   cost: { fontSize: 13, fontWeight: "bold", color: "#F28A24" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },
