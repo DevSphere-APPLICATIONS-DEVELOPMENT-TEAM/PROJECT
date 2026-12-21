@@ -45,7 +45,7 @@ const resolveLocationText = (location: LocationResult) =>
 
 const routeFilterValue = (value: string) => {
   const normalized = value.trim().toLowerCase();
-  return VIRTUAL_STOPS.find((stop) => stop.name.toLowerCase() === normalized || stop.code.toLowerCase() === normalized)?.code || value.trim();
+  return VIRTUAL_STOPS.find((stop) => stop.name.toLowerCase() === normalized || stop.code.toLowerCase() === normalized)?.name || value.trim();
 };
 
 const routeFilterLabel = (value: string) =>
@@ -53,7 +53,11 @@ const routeFilterLabel = (value: string) =>
 
 export default function SearchRidesScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ pickup?: string; destination?: string }>();
+  const params = useLocalSearchParams<{
+    pickup?: string;
+    destination?: string;
+    femaleOnly?: string;
+  }>();
 
   const [pickup, setPickup] = useState("");
   const [destination, setDestination] = useState("");
@@ -77,6 +81,7 @@ export default function SearchRidesScreen() {
 
   // Guards against stale responses when the user clears or submits a newer query.
   const requestIdRef = useRef(0);
+  const autoSearchKeyRef = useRef("");
 
   const handleBackToDashboard = () => {
     if (router.canGoBack()) {
@@ -86,7 +91,7 @@ export default function SearchRidesScreen() {
     }
   };
 
-  const fetchMatchingRides = async (
+  const fetchMatchingRides = useCallback(async (
     filter: RideRouteFilter,
     femaleOnlyFilter = appliedFemaleOnly
   ) => {
@@ -132,7 +137,30 @@ export default function SearchRidesScreen() {
         setLoading(false);
       }
     }
-  };
+  }, [appliedFemaleOnly]);
+
+  useEffect(() => {
+    const routePickup = typeof params.pickup === "string" ? params.pickup : "";
+    const routeDestination = typeof params.destination === "string" ? params.destination : "";
+    const routeFemaleOnly = params.femaleOnly === "true";
+    if (!routePickup && !routeDestination && !routeFemaleOnly) return;
+
+    const searchKey = `${routePickup}\u0000${routeDestination}\u0000${routeFemaleOnly}`;
+    if (autoSearchKeyRef.current === searchKey) return;
+    autoSearchKeyRef.current = searchKey;
+
+    setPickup(routePickup);
+    setDestination(routeDestination);
+    setFemaleOnly(routeFemaleOnly);
+
+    const nextFilter = {
+      pickup: routeFilterValue(routePickup),
+      destination: routeFilterValue(routeDestination),
+    };
+    setAppliedFilter(nextFilter);
+    setAppliedFemaleOnly(routeFemaleOnly);
+    fetchMatchingRides(nextFilter, routeFemaleOnly);
+  }, [fetchMatchingRides, params.pickup, params.destination, params.femaleOnly]);
 
   const handleSearch = () => {
     Keyboard.dismiss();
