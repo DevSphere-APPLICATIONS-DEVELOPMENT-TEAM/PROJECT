@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -10,7 +10,6 @@ import {
   Platform,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
-import * as Location from "expo-location";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import BackButton from "../components/BackButton";
 import { API_URL } from "../constants/api";
@@ -43,31 +42,6 @@ export default function MyTrips() {
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
-  const [gpsNotice, setGpsNotice] = useState("");
-
-  useEffect(() => {
-    const activeTrip = trips.find((trip) => trip.status === "approved" && trip.tripStatus === "en_route");
-    if (!activeTrip) { setGpsNotice(""); return; }
-    let subscription: Location.LocationSubscription | null = null;
-    let stopped = false;
-    const shareLocation = async () => {
-      try {
-        const permission = await Location.requestForegroundPermissionsAsync();
-        if (!permission.granted) { setGpsNotice("Allow location access to share live trip location."); return; }
-        subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, timeInterval: 10000, distanceInterval: 20 }, async ({ coords }) => {
-          if (stopped) return;
-          const token = await AsyncStorage.getItem("token");
-          if (!token) return;
-          try {
-            const response = await fetch(`${API_URL}/rides/${activeTrip._id}/live-location`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ latitude: coords.latitude, longitude: coords.longitude }) });
-            setGpsNotice(response.ok ? "Live location is being shared with confirmed passengers." : "Live location is temporarily unavailable.");
-          } catch { setGpsNotice("Live location is temporarily unavailable."); }
-        });
-      } catch { setGpsNotice("Could not start live location sharing."); }
-    };
-    shareLocation();
-    return () => { stopped = true; subscription?.remove(); };
-  }, [trips]);
 
   const loadTrips = useCallback(async () => {
     try {
@@ -173,7 +147,7 @@ export default function MyTrips() {
       ) : trips.length === 0 ? (
         <Text style={styles.detail}>You have not published any rides yet.</Text>
       ) : (
-        <>{!!gpsNotice && <Text style={styles.gpsNotice}>{gpsNotice}</Text>}{trips.map((trip) => {
+        trips.map((trip) => {
           const current = trip.tripStatus || "not_started";
           const next = trip.status === "approved" ? NEXT_STEP[current] : null;
 
@@ -218,7 +192,7 @@ export default function MyTrips() {
               )}
             </View>
           );
-        })}</>
+        })
       )}
     </ScrollView>
   );
@@ -233,7 +207,6 @@ const styles = StyleSheet.create({
   route: { fontSize: 14, fontWeight: "bold", color: "#333" },
   detail: { fontSize: 12, color: "#777", marginTop: 4 },
   status: { fontSize: 13, fontWeight: "bold", color: "#FF781F", marginTop: 10 },
-  gpsNotice: { marginBottom: 14, color: "#356B49", fontSize: 12, backgroundColor: "#EAF7EE", padding: 11, borderRadius: 9 },
   button: {
     backgroundColor: "#FF781F",
     height: 44,

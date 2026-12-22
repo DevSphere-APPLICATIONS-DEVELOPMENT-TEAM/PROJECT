@@ -7,7 +7,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -32,7 +31,6 @@ type BookedRide = {
   departureAt?: string | null;
   cost: number;
   status: string;
-  tripStatus?: string;
   driverId?: { _id?: string; name?: string } | null;
 };
 
@@ -45,11 +43,9 @@ type Booking = {
   payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED";
   payment_proof_url?: string | null;
   driverQrUrl?: string;
-  holdExpiresAt?: string | null;
-  lastOfferBy?: "driver" | "passenger";
   rideId: BookedRide | null;
 };
-type IncomingBooking = { _id: string; status: string; seatId?: string; boardedAt?: string | null; holdExpiresAt?: string | null; currentFare?: number; lastOfferBy?: "driver" | "passenger"; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerId?: { _id: string; name?: string }; rideId?: { _id: string; pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
+type IncomingBooking = { _id: string; status: string; seatId?: string; currentFare: number; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerId?: { _id: string; name?: string }; rideId?: { pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
 
 type PublishedRide = {
   _id: string;
@@ -76,40 +72,6 @@ export default function ActivityScreen() {
   const [paymentError, setPaymentError] = useState("");
   const [paymentErrorBookingId, setPaymentErrorBookingId] = useState<string | null>(null);
   const [receiptDrafts, setReceiptDrafts] = useState<Record<string, string>>({});
-  const [counterDrafts, setCounterDrafts] = useState<Record<string, string>>({});
-
-  const updateBoarding = async (bookingId: string, action: "boarded" | "no_show") => {
-    try {
-      setPaymentActionId(bookingId);
-      const token = await AsyncStorage.getItem("token");
-      if (!token) throw new Error("Please log in again.");
-      const response = await fetch(`${API_URL}/bookings/${bookingId}/boarding`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to update boarding status.");
-      await loadBookings();
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to update boarding status.");
-      setPaymentErrorBookingId(bookingId);
-    } finally {
-      setPaymentActionId(null);
-    }
-  };
-
-  const respondToOffer = async (bookingId: string, action: "accept" | "decline" | "counter") => {
-    try {
-      const token = await AsyncStorage.getItem("token");
-      if (!token) throw new Error("Please log in again.");
-      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/respond`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, fare: counterDrafts[bookingId] }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to respond to offer.");
-      setPaymentError("");
-      setCounterDrafts((drafts) => ({ ...drafts, [bookingId]: "" }));
-      await loadBookings();
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to respond to offer.");
-      setPaymentErrorBookingId(bookingId);
-    }
-  };
 
   const loadBookings = useCallback(async () => {
     try {
@@ -360,13 +322,13 @@ export default function ActivityScreen() {
               const ride = booking.rideId;
               if (!ride) return null;
               const cancelledByDriver = booking.status === "cancelled_by_driver" || ride.status === "cancelled";
-              const isActive = !cancelledByDriver && ride.status === "approved" && ["requested", "countered", "APPROVED", "approved_pending_payment", "payment_failed", "CONFIRMED", "booked", "in_progress"].includes(booking.status);
+              const isActive = !cancelledByDriver && ride.status === "approved";
               return (
                 <View key={booking._id} style={styles.bookingCard}>
                   <View style={styles.cardTop}>
                     <Text style={styles.cardTitle}>Passenger booking</Text>
                     <Text style={[styles.bookedBadge, cancelledByDriver && styles.cancelledBadge]}>
-                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : ["APPROVED", "approved_pending_payment"].includes(booking.status) ? "Seat held · payment needed" : booking.status === "expired" ? "Hold expired" : booking.status === "payment_failed" ? "Payment failed · retry or choose cash" : booking.status === "rejected" ? "Request declined" : booking.status === "no_show" ? "No-show" : booking.status === "in_progress" ? "Trip in progress" : booking.status === "completed" || ride.status === "completed" ? "Trip completed" : "Confirmed"}
+                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : ["APPROVED", "approved_pending_payment"].includes(booking.status) ? "Awaiting payment" : booking.status === "rejected" ? "Request declined" : ride.status === "completed" ? "Completed" : "Confirmed"}
                     </Text>
                   </View>
                   <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
@@ -380,11 +342,8 @@ export default function ActivityScreen() {
                   {cancelledByDriver && <Text style={styles.cancelNotice}>The driver cancelled this ride. Your booking is no longer active.</Text>}
                   {booking.status === "requested" && <Text style={styles.workflowHint}>Your {booking.seatId ? booking.seatId.replaceAll("_", " ") : "seat"} request is waiting for driver approval.</Text>}
                   {booking.status === "countered" && <Text style={styles.workflowHint}>Current fare offer: RM {Number(booking.currentFare || ride.cost).toFixed(2)}. Reply to the driver in Messages to continue negotiation.</Text>}
-                  {booking.status === "countered" && booking.lastOfferBy === "driver" && <View style={styles.offerControls}><TextInput value={counterDrafts[booking._id] || ""} onChangeText={(value) => setCounterDrafts((drafts) => ({ ...drafts, [booking._id]: value }))} placeholder="Your counter fare (RM)" keyboardType="decimal-pad" style={styles.offerInput} /><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(booking._id, "accept")}><Text style={styles.detailsText}>Accept RM {Number(booking.currentFare || ride.cost).toFixed(2)}</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToOffer(booking._id, "decline")}><Text style={styles.cancelText}>Reject offer</Text></TouchableOpacity><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(booking._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity></View>}
-                  {paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
-                  {["APPROVED", "approved_pending_payment", "payment_failed"].includes(booking.status) && <View style={styles.paymentPanel}>
+                  {["APPROVED", "approved_pending_payment"].includes(booking.status) && <View style={styles.paymentPanel}>
                     <Text style={styles.paymentTitle}>Driver approved your seat · agreed fare RM {Number(booking.currentFare || ride.cost).toFixed(2)}</Text>
-                    {booking.holdExpiresAt && <Text style={styles.workflowHint}>Seat held until {new Date(booking.holdExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</Text>}
                     {booking.payment_status === "AWAITING_CONFIRMATION" && <Text style={styles.workflowHint}>Awaiting Driver Confirmation. The driver is checking your payment proof.</Text>}
                     {booking.payment_status === "REJECTED" && <Text style={styles.paymentError}>Payment was not received. You can retry with QR or switch to cash.</Text>}
                     {paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
@@ -412,9 +371,7 @@ export default function ActivityScreen() {
                     </TouchableOpacity>
                   </View>}
                   {isActive && ride.tripStatus === "en_route" && <TripSafetyActions driverName={ride.driverId?.name} pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={booking.currentFare || ride.cost} />}
-                  {(booking.status === "in_progress" || (booking.status === "CONFIRMED" && ride.tripStatus === "en_route")) && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/active-trip", params: { rideId: ride._id, bookingId: booking._id, pickup: ride.pickup, destination: ride.destination } } as any)}><Text style={styles.detailsText}>Live trip · GPS</Text></TouchableOpacity>}
                   {cancelledByDriver && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
-                  {["rejected", "expired"].includes(booking.status) && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
                 </View>
               );
             })}
@@ -425,14 +382,10 @@ export default function ActivityScreen() {
             </View>
             {incomingBookings.length === 0 ? <View style={styles.emptySection}><Text style={styles.stateText}>No passenger requests or bookings yet.</Text></View> : incomingBookings.map((request) => (
               <View key={request._id} style={styles.bookingCard}>
-                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? request.boardedAt ? "Boarded" : "Confirmed" : request.status === "approved_pending_payment" ? "Seat held · awaiting payment" : request.status === "in_progress" ? "On trip" : request.status === "completed" ? "Trip complete" : request.status === "no_show" ? "No-show" : "Pending"}</Text>
+                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? "Confirmed" : request.status === "APPROVED" ? "Approved" : "Pending"}</Text>
                 <Text style={styles.route}>{request.rideId?.pickup || "Pickup"} → {request.rideId?.destination || "Destination"}</Text>
                 <Text style={styles.detail}>{request.rideId?.departureDate} · {request.rideId?.departureTime} · RM {Number(request.currentFare || request.rideId?.cost || 0).toFixed(2)}</Text>
-                {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve · hold 15 min</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity></View>}
-                {(request.status === "requested" || (request.status === "countered" && request.lastOfferBy === "passenger")) && <View style={styles.offerControls}><TextInput value={counterDrafts[request._id] || ""} onChangeText={(value) => setCounterDrafts((drafts) => ({ ...drafts, [request._id]: value }))} placeholder="Counter fare (RM)" keyboardType="decimal-pad" style={styles.offerInput} /><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(request._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity>{request.status === "countered" && <TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(request._id, "accept")}><Text style={styles.detailsText}>Accept offer</Text></TouchableOpacity>}</View>}
-                {request.status === "CONFIRMED" && !request.boardedAt && <View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => updateBoarding(request._id, "boarded")}><Text style={styles.detailsText}>Mark boarded</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => updateBoarding(request._id, "no_show")}><Text style={styles.cancelText}>Mark no-show</Text></TouchableOpacity></View>}
-                {request.status === "in_progress" && <TouchableOpacity style={styles.detailsButton} onPress={() => request.rideId && router.push({ pathname: "/active-trip", params: { rideId: request.rideId._id, bookingId: request._id, pickup: request.rideId.pickup, destination: request.rideId.destination } } as any)}><Text style={styles.detailsText}>Live trip · GPS</Text></TouchableOpacity>}
-                {request.status === "approved_pending_payment" && request.holdExpiresAt && <Text style={styles.workflowHint}>Seat hold expires at {new Date(request.holdExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</Text>}
+                {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity></View>}
                 {request.status === "countered" && <Text style={styles.workflowHint}>Passenger sent a fare counteroffer. Continue negotiation in Messages.</Text>}
                 {request.payment_status === "AWAITING_CONFIRMATION" && request.payment_proof_url && <><Text style={styles.workflowHint}>Online payment proof submitted. Verify the transfer against your DuitNow account.</Text><Image source={{ uri: request.payment_proof_url }} style={styles.receiptPreview} resizeMode="contain" /><View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => verifyPayment(request._id, "confirm")}><Text style={styles.detailsText}>Confirm Received</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => verifyPayment(request._id, "reject")}><Text style={styles.cancelText}>Not Received</Text></TouchableOpacity></View></>}
                 {paymentError && paymentErrorBookingId === request._id && <Text style={styles.paymentError}>{paymentError}</Text>}
@@ -520,8 +473,6 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 5 },
   cost: { fontSize: 13, fontWeight: "bold", color: "#F28A24" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },
-  offerControls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 10 },
-  offerInput: { minWidth: 135, flexGrow: 1, height: 40, borderWidth: 1, borderColor: "#E9DED3", borderRadius: 9, paddingHorizontal: 10, backgroundColor: "#FFFFFF", color: "#333", fontSize: 12 },
   detailsButton: { flex: 1, minWidth: 128, minHeight: 44, justifyContent: "center", borderWidth: 1, borderColor: "#F28A24", borderRadius: 9, paddingVertical: 10, alignItems: "center" },
   detailsText: { color: "#B45E14", fontSize: 11, fontWeight: "bold" },
   cancelButton: { flex: 1, minWidth: 128, minHeight: 44, borderWidth: 1, borderColor: "#F4B4AE", backgroundColor: "#FFF5F4", borderRadius: 9, paddingVertical: 10, alignItems: "center", justifyContent: "center" },

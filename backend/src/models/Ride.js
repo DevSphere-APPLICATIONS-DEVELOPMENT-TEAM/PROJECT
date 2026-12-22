@@ -96,11 +96,6 @@ const rideSchema = new mongoose.Schema(
       enum: ['not_started', 'en_route', 'arrived', 'completed'],
       default: 'not_started',
     },
-    liveLocation: {
-      latitude: { type: Number, default: null },
-      longitude: { type: Number, default: null },
-      updatedAt: { type: Date, default: null },
-    },
 
     adminRemarks: {
       type: String,
@@ -119,16 +114,7 @@ const rideSchema = new mongoose.Schema(
       default: undefined,
     },
   },
-  { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
+  { timestamps: true }
 );
-
-rideSchema.virtual('workflowState').get(function workflowState() {
-  if (this.status === 'cancelled') return 'CANCELLED';
-  if (this.status === 'completed' || this.tripStatus === 'completed') return 'COMPLETED';
-  if (this.tripStatus === 'en_route' || this.tripStatus === 'arrived') return 'IN_PROGRESS';
-  if (this.status === 'approved' && Number(this.seats) <= 0) return 'FULL';
-  if (this.status === 'approved') return 'OPEN';
-  return String(this.status || 'pending').toUpperCase();
-});
 
 module.exports = mongoose.model('Ride', rideSchema);

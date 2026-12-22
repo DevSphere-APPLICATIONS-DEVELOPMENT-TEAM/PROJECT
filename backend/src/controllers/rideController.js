@@ -151,7 +151,7 @@ const getApprovedRides = async (req, res) => {
 
     const filter = {
       $or: [
-        { status: 'approved', seats: { $gt: 0 } },
+        { status: 'approved' },
         { status: 'completed', updatedAt: { $gte: oneHourAgo } },
       ],
     };
@@ -254,8 +254,7 @@ const cancelRide = async (req, res) => {
     if (
       ride.status === 'cancelled' ||
       ride.status === 'completed' ||
-      ride.status === 'rejected' ||
-      ['en_route', 'arrived'].includes(ride.tripStatus)
+      ride.status === 'rejected'
     ) {
       return res.status(400).json({
         message: 'This ride cannot be cancelled.',
@@ -316,13 +315,6 @@ const updateTripStatus = async (req, res) => {
 
     const current = ride.tripStatus || 'not_started';
 
-    if (tripStatus === 'en_route') {
-      const unpaidPassenger = await Booking.exists({ rideId: ride._id, status: { $in: ['approved_pending_payment', 'payment_failed'] } });
-      if (unpaidPassenger) return res.status(409).json({ message: 'Resolve all approved passenger payment steps before starting the trip.' });
-      const unrecordedPassenger = await Booking.exists({ rideId: ride._id, status: 'CONFIRMED', boardedAt: null });
-      if (unrecordedPassenger) return res.status(409).json({ message: 'Mark every confirmed passenger as boarded or no-show before starting the trip.' });
-    }
-
     if (NEXT_TRIP_STATUS[current] !== tripStatus) {
       return res.status(400).json({
         message: 'Invalid trip status change.',
@@ -331,13 +323,8 @@ const updateTripStatus = async (req, res) => {
 
     ride.tripStatus = tripStatus;
 
-    if (tripStatus === 'en_route') {
-      await Booking.updateMany({ rideId: ride._id, status: 'CONFIRMED', boardedAt: { $ne: null } }, { $set: { status: 'in_progress' } });
-    }
-
     if (tripStatus === 'completed') {
       ride.status = 'completed';
-      await Booking.updateMany({ rideId: ride._id, status: { $in: ['in_progress', 'CONFIRMED'] } }, { $set: { status: 'completed' } });
     }
 
     await ride.save();
@@ -353,37 +340,8 @@ const updateTripStatus = async (req, res) => {
   }
 };
 
-const updateLiveLocation = async (req, res) => {
-  try {
-    const latitude = Number(req.body?.latitude);
-    const longitude = Number(req.body?.longitude);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return res.status(400).json({ message: 'Send valid GPS coordinates.' });
-    const ride = await Ride.findOneAndUpdate({ _id: req.params.id, driverId: req.user.id, status: 'approved', tripStatus: 'en_route' }, { $set: { liveLocation: { latitude, longitude, updatedAt: new Date() } } }, { new: true, projection: { liveLocation: 1, tripStatus: 1 } });
-    if (!ride) return res.status(409).json({ message: 'Live location can only be shared during your active trip.' });
-    return res.status(200).json({ liveLocation: ride.liveLocation });
-  } catch (error) {
-    return res.status(500).json({ message: error.message || 'Unable to share live location.' });
-  }
-};
-
-const getLiveLocation = async (req, res) => {
-  try {
-    const ride = await Ride.findById(req.params.id).select('driverId liveLocation tripStatus');
-    if (!ride) return res.status(404).json({ message: 'Ride not found.' });
-    if (String(ride.driverId) !== String(req.user.id)) {
-      const hasBooking = await Booking.exists({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['CONFIRMED', 'in_progress'] } });
-      if (!hasBooking) return res.status(403).json({ message: 'Only the driver and confirmed passengers can view trip location.' });
-    }
-    return res.status(200).json({ liveLocation: ride.liveLocation, tripStatus: ride.tripStatus });
-  } catch (error) {
-    return res.status(500).json({ message: error.message || 'Unable to load live location.' });
-  }
-};
-
 module.exports = {
   updateTripStatus,
-  updateLiveLocation,
-  getLiveLocation,
   publishRide,
   getApprovedRides,
   getRideDetails,

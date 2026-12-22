@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const Ride = require('../models/Ride');
-const Booking = require('../models/Booking');
 const { emitSeatUpdated } = require('../socket/socketBus');
 
 const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
@@ -8,7 +7,7 @@ const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
 // Must match VisualSeatPicker.tsx DEFAULT_SEAT_ORDER
 const DEFAULT_SEAT_ORDER = ['front_left', 'rear_left', 'rear_right', 'rear_middle'];
 
-const SEAT_HOLD_DURATION_MS = 15 * 60 * 1000;
+const SEAT_HOLD_DURATION_MS = 5 * 60 * 1000;
 
 const isValidSeatId = (seatId) => SEAT_IDS.includes(seatId);
 
@@ -114,12 +113,6 @@ const ensureSeatLocksSeeded = async (rideId, existingLocks = []) => {
  * if at least one hold expired.
  */
 const expireRideHolds = async (rideId, now = new Date()) => {
-  const before = await Ride.findById(rideId, { seatLocks: 1 }).lean();
-  const expiredBookingIds = (before?.seatLocks || [])
-    .filter((lock) => lock.status === 'held' && lock.holdExpiresAt && new Date(lock.holdExpiresAt) <= now && lock.bookingId)
-    .map((lock) => lock.bookingId);
-  const expiredSeatCount = (before?.seatLocks || [])
-    .filter((lock) => lock.status === 'held' && lock.holdExpiresAt && new Date(lock.holdExpiresAt) <= now).length;
   const result = await Ride.updateOne(
     {
       _id: rideId,
@@ -149,13 +142,6 @@ const expireRideHolds = async (rideId, now = new Date()) => {
   );
 
   if (result.modifiedCount > 0) {
-    if (expiredBookingIds.length) {
-      await Booking.updateMany(
-        { _id: { $in: expiredBookingIds }, status: { $in: ['approved_pending_payment', 'payment_failed'] } },
-        { $set: { status: 'expired' } }
-      );
-    }
-    if (expiredSeatCount) await Ride.updateOne({ _id: rideId }, { $inc: { seats: expiredSeatCount } });
     const freshRide = await Ride.findById(rideId).lean();
     if (freshRide) {
       const snapshot = buildSeatSnapshot(freshRide, now);
