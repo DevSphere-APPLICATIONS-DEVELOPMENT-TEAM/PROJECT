@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   StyleSheet,
 } from "react-native";
+import { API_URL } from "../constants/api";
 
 export interface LocationResult {
   name: string;
@@ -15,6 +16,14 @@ export interface LocationResult {
   latitude: number;
   longitude: number;
 }
+
+const INTERCITY_LOCATIONS: LocationResult[] = [
+  { name: "TBS", address: "Terminal Bersepadu Selatan, Kuala Lumpur", latitude: 3.07803, longitude: 101.7111 },
+  { name: "KL Sentral", address: "Kuala Lumpur Sentral, Kuala Lumpur", latitude: 3.1343, longitude: 101.6864 },
+  { name: "KLIA", address: "Kuala Lumpur International Airport, Sepang", latitude: 2.74333, longitude: 101.69806 },
+  { name: "Seremban 2", address: "Seremban, Negeri Sembilan", latitude: 2.68982, longitude: 101.90766 },
+  { name: "Melaka Sentral", address: "Melaka, Malaysia", latitude: 2.22167, longitude: 102.25 },
+];
 
 interface LocationSearchProps {
   label: string;
@@ -24,8 +33,6 @@ interface LocationSearchProps {
   onSelect: (location: LocationResult) => void;
   error?: string;
 }
-
-const PHOTON_URL = "https://photon.komoot.io/api";
 
 export default function LocationSearch({
   label,
@@ -38,6 +45,7 @@ export default function LocationSearch({
   const [suggestions, setSuggestions] = useState<LocationResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [searchError, setSearchError] = useState("");
 
   useEffect(() => {
     const query = value.trim();
@@ -45,6 +53,7 @@ export default function LocationSearch({
       setSuggestions([]);
       setShowSuggestions(false);
       setLoading(false);
+      setSearchError("");
       return;
     }
 
@@ -53,69 +62,59 @@ export default function LocationSearch({
     const timer = setTimeout(async () => {
       try {
         setLoading(true);
+        setSuggestions([]);
+        setSearchError("");
 
-        const params = new URLSearchParams({
-          q: query,
-          limit: "5",
-          countrycode: "MY",
-          lat: "2.7258",
-          lon: "101.9424",
-          lang: "en",
-        });
-
-        const response = await fetch(`${PHOTON_URL}?${params.toString()}`, {
-          signal: controller.signal,
-        });
-
-        if (!response.ok) {
-          throw new Error(`Photon error: ${response.status}`);
+        let results: LocationResult[] = [];
+        try {
+          const response = await fetch(`${API_URL}/locations/search?q=${encodeURIComponent(query)}`, {
+            signal: controller.signal,
+          });
+          const data = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(data?.message || `Location search failed (${response.status}).`);
+          results = Array.isArray(data?.locations)
+            ? data.locations.filter((item: any) =>
+                typeof item?.name === "string" &&
+                typeof item?.address === "string" &&
+                Number.isFinite(Number(item?.latitude)) &&
+                Number.isFinite(Number(item?.longitude))
+              ).map((item: any) => ({
+                name: item.name,
+                address: item.address,
+                latitude: Number(item.latitude),
+                longitude: Number(item.longitude),
+              }))
+            : [];
+        } catch (apiError) {
+          if (controller.signal.aborted) return;
+          const normalizedQuery = query.toLowerCase().replace(/\s+/g, " ");
+          const knownPlace = INTERCITY_LOCATIONS.find((place) => place.name.toLowerCase() === normalizedQuery);
+          if (knownPlace) {
+            results = [knownPlace];
+          } else {
+            const params = new URLSearchParams({ name: query, count: "5", language: "en", countryCode: "MY" });
+            const fallbackResponse = await fetch(`https://geocoding-api.open-meteo.com/v1/search?${params}`, { signal: controller.signal });
+            const fallbackData = await fallbackResponse.json().catch(() => ({}));
+            if (!fallbackResponse.ok) throw apiError;
+            results = Array.isArray(fallbackData?.results) ? fallbackData.results.map((item: any) => ({
+              name: item.name,
+              address: [item.admin2, item.admin1, item.country].filter(Boolean).join(", "),
+              latitude: Number(item.latitude),
+              longitude: Number(item.longitude),
+            })).filter((item: LocationResult) => Number.isFinite(item.latitude) && Number.isFinite(item.longitude)) : [];
+          }
         }
-
-        const data = await response.json();
-        const features = Array.isArray(data?.features) ? data.features : [];
-
-        const results: LocationResult[] = features
-          .map((feature: any) => {
-            const coords = feature?.geometry?.coordinates;
-            if (!Array.isArray(coords) || coords.length < 2) return null;
-
-            const [longitude, latitude] = coords;
-            if (typeof latitude !== "number" || typeof longitude !== "number") {
-              return null;
-            }
-
-            const props = feature?.properties ?? {};
-            const name =
-              props.name ||
-              [props.housenumber, props.street].filter(Boolean).join(" ") ||
-              props.district ||
-              props.city ||
-              "Unknown location";
-
-            const address =
-              [props.street, props.district, props.city, props.state, props.postcode]
-                .filter(Boolean)
-                .join(", ") ||
-              props.country ||
-              "Malaysia";
-
-            return {
-              name,
-              address,
-              latitude,
-              longitude,
-            };
-          })
-          .filter((item: LocationResult | null): item is LocationResult => item !== null);
 
         if (!controller.signal.aborted) {
           setSuggestions(results);
           setShowSuggestions(true);
+          if (results.length === 0) setSearchError("No matching locations found. Try a nearby town or landmark.");
         }
       } catch (err: any) {
         if (err?.name === "AbortError" || controller.signal.aborted) return;
         setSuggestions([]);
-        setShowSuggestions(false);
+        setShowSuggestions(true);
+        setSearchError(err instanceof Error ? err.message : "Location search is unavailable. Please try again.");
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -159,7 +158,7 @@ export default function LocationSearch({
         {loading && <ActivityIndicator size="small" color="#F28A24" />}
       </View>
 
-      {!!error && <Text style={styles.errorText}>{error}</Text>}
+      {!!(error || searchError) && <Text style={styles.errorText}>{error || searchError}</Text>}
 
       {showSuggestions && suggestions.length > 0 && (
         <View style={styles.suggestionContainer}>
