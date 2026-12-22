@@ -19,7 +19,7 @@ const bookingSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver'],
+      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver', 'expired', 'payment_failed', 'no_show', 'in_progress', 'completed'],
       default: 'requested',
     },
     originalFare: { type: Number, required: true },
@@ -27,6 +27,8 @@ const bookingSchema = new mongoose.Schema(
     payment_method: { type: String, enum: ['CASH', 'ONLINE'], default: null },
     payment_status: { type: String, enum: ['UNPAID', 'AWAITING_CONFIRMATION', 'PAID', 'REJECTED'], default: 'UNPAID' },
     payment_proof_url: { type: String, default: null },
+    holdExpiresAt: { type: Date, default: null },
+    boardedAt: { type: Date, default: null },
     lastOfferBy: { type: String, enum: ['passenger', 'driver'], default: 'passenger' },
     offerHistory: [{
       offeredBy: { type: String, enum: ['passenger', 'driver'], required: true },
@@ -38,8 +40,18 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { timestamps: true }
+  { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
+
+bookingSchema.virtual('workflowState').get(function workflowState() {
+  const map = {
+    requested: 'REQUESTED', countered: 'NEGOTIATING', rejected: 'REJECTED', REJECTED: 'REJECTED',
+    approved_pending_payment: 'APPROVED_PENDING_PAYMENT', expired: 'EXPIRED', payment_failed: 'PAYMENT_FAILED',
+    cancelled: 'CANCELLED', cancelled_by_driver: 'CANCELLED', no_show: 'NO_SHOW', in_progress: 'IN_PROGRESS', completed: 'COMPLETED',
+    CONFIRMED: 'CONFIRMED', APPROVED: 'APPROVED_PENDING_PAYMENT', booked: 'CONFIRMED',
+  };
+  return map[this.status] || String(this.status || 'requested').toUpperCase();
+});
 
 bookingSchema.index({ rideId: 1, passengerId: 1 }, { unique: true });
 
