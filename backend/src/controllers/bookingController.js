@@ -5,20 +5,6 @@ const DriverApplication = require('../models/DriverApplication');
 const { SEAT_IDS, releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
 const { emitSeatUpdated } = require('../socket/socketBus');
 
-const confirmHeldSeat = async (booking) => {
-  if (!booking.seatId) return true;
-  const rideId = booking.rideId?._id || booking.rideId;
-  const result = await Ride.updateOne(
-    { _id: rideId, seatLocks: { $elemMatch: { seatId: booking.seatId, bookingId: booking._id, status: 'held', holdExpiresAt: { $gt: new Date() } } } },
-    { $set: { 'seatLocks.$[seat].status': 'booked', 'seatLocks.$[seat].holdExpiresAt': null } },
-    { arrayFilters: [{ 'seat.seatId': booking.seatId, 'seat.bookingId': booking._id, 'seat.status': 'held' }] }
-  );
-  if (!result.modifiedCount) return false;
-  const ride = await Ride.findById(rideId).lean();
-  if (ride) emitSeatUpdated(rideId, buildSeatSnapshot(ride));
-  return true;
-};
-
 const bookRide = async (req, res) => {
   try {
     const passengerId = req.user.id;
@@ -29,7 +15,7 @@ const bookRide = async (req, res) => {
       User.findById(passengerId),
     ]);
 
-    if (!ride || ride.status !== 'approved') {
+    if (!ride || ride.status !== 'approved' || (ride.tripStatus || 'not_started') !== 'not_started' || (ride.departureAt && ride.departureAt <= new Date())) {
       return res.status(404).json({ message: 'Ride not found or unavailable.' });
     }
 
@@ -48,7 +34,7 @@ const bookRide = async (req, res) => {
     }
 
     const existingBooking = await Booking.findOne({ rideId, passengerId });
-    if (existingBooking && ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'].includes(existingBooking.status)) {
+    if (existingBooking && ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'approved_pending_payment', 'booked'].includes(existingBooking.status)) {
       return res.status(409).json({ message: 'You already have an active request or booking for this ride.' });
     }
     if (ride.seats < 1) {
@@ -68,6 +54,9 @@ const bookRide = async (req, res) => {
       existingBooking.payment_status = 'UNPAID';
       existingBooking.payment_proof_url = null;
       existingBooking.holdExpiresAt = null;
+      existingBooking.confirmedAt = null;
+      existingBooking.attendance = 'pending';
+      existingBooking.boardedAt = null;
       existingBooking.cancelledAt = null;
       await existingBooking.save();
       return res.status(200).json({ message: 'Ride request sent to the driver.', booking: existingBooking });
@@ -110,7 +99,7 @@ const getMyBookings = async (req, res) => {
 const cancelBooking = async (req, res) => {
   try {
     const ride = await Ride.findById(req.params.id);
-    if (!ride || ride.status !== 'approved') {
+    if (!ride || ride.status !== 'approved' || (ride.tripStatus || 'not_started') !== 'not_started') {
       return res.status(400).json({ message: 'This ride can no longer be cancelled.' });
     }
 
@@ -154,7 +143,7 @@ const getMyBookingForRide = async (req, res) => {
     const booking = await Booking.findOne({
       rideId: req.params.id,
       passengerId: req.user.id,
-      status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'approved_pending_payment', 'booked'] },
+      status: { $in: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'approved_pending_payment', 'booked'] },
     }).select('_id status currentFare originalFare lastOfferBy seatId payment_method payment_status payment_proof_url');
 
     return res.status(200).json({ booking });
@@ -208,9 +197,24 @@ const respondToBooking = async (req, res) => {
         const ride = await Ride.findById(booking.rideId._id).lean();
         if (!ride || !resolveEnabledSeatIds(ride).includes(booking.seatId)) return res.status(409).json({ message: 'The requested seat is no longer available.' });
         if (!Array.isArray(ride.seatLocks) || ride.seatLocks.length < SEAT_IDS.length) await ensureSeatLocksSeeded(ride._id, ride.seatLocks);
-        const holdExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
-        reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 }, seatLocks: { $elemMatch: { seatId: booking.seatId, $or: [{ status: 'available' }, { status: 'held', userId: booking.passengerId, holdExpiresAt: { $gt: new Date() } }] } } }, { $inc: { seats: -1 }, $set: { 'seatLocks.$[seat].status': 'held', 'seatLocks.$[seat].userId': booking.passengerId, 'seatLocks.$[seat].bookingId': booking._id, 'seatLocks.$[seat].holdExpiresAt': holdExpiresAt } }, { new: true, arrayFilters: [{ 'seat.seatId': booking.seatId, $or: [{ 'seat.status': 'available' }, { 'seat.status': 'held', 'seat.userId': booking.passengerId }] }] });
-        booking.holdExpiresAt = holdExpiresAt;
+        reserved = await Ride.findOneAndUpdate(
+          {
+            _id: booking.rideId._id,
+            status: 'approved',
+            seats: { $gt: 0 },
+            seatLocks: { $elemMatch: { seatId: booking.seatId, status: 'available' } },
+          },
+          {
+            $inc: { seats: -1 },
+            $set: {
+              'seatLocks.$[seat].status': 'booked',
+              'seatLocks.$[seat].userId': booking.passengerId,
+              'seatLocks.$[seat].bookingId': booking._id,
+              'seatLocks.$[seat].holdExpiresAt': null,
+            },
+          },
+          { new: true, arrayFilters: [{ 'seat.seatId': booking.seatId }] }
+        );
       } else {
         reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 } }, { $inc: { seats: -1 } }, { new: true });
       }
@@ -249,8 +253,7 @@ const selectPaymentMethod = async (req, res) => {
       booking.payment_status = 'UNPAID';
       booking.payment_proof_url = null;
       booking.status = 'CONFIRMED';
-      if (!(await confirmHeldSeat(booking))) return res.status(409).json({ message: 'Your seat hold expired. Please request the seat again.' });
-      booking.holdExpiresAt = null;
+      booking.confirmedAt = new Date();
       await booking.save();
       return res.status(200).json({ booking, message: 'Cash selected. Your booking is confirmed.' });
     }
@@ -302,9 +305,8 @@ const verifyPayment = async (req, res) => {
     }
     booking.payment_status = decision === 'confirm' ? 'PAID' : 'REJECTED';
     if (decision === 'confirm') {
-      if (!(await confirmHeldSeat(booking))) return res.status(409).json({ message: 'The seat hold expired before payment confirmation.' });
       booking.status = 'CONFIRMED';
-      booking.holdExpiresAt = null;
+      booking.confirmedAt = new Date();
     } else {
       booking.status = 'payment_failed';
     }
@@ -315,28 +317,94 @@ const verifyPayment = async (req, res) => {
   }
 };
 
-const markPassengerStatus = async (req, res) => {
+const updateBookingAttendance = async (req, res) => {
   try {
-    const { action } = req.body || {};
-    if (!['boarded', 'no_show'].includes(action)) return res.status(400).json({ message: 'Choose boarded or no-show.' });
+    const { attendance } = req.body || {};
+    if (!['boarded', 'no_show'].includes(attendance)) return res.status(400).json({ message: 'Choose boarded or no-show.' });
     const booking = await Booking.findById(req.params.id).populate('rideId');
     if (!booking) return res.status(404).json({ message: 'Booking not found.' });
-    if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can update boarding.' });
-    if (booking.status !== 'CONFIRMED') return res.status(409).json({ message: 'Only confirmed passengers can be marked boarded or no-show.' });
-    if ((booking.rideId.tripStatus || 'not_started') !== 'not_started') return res.status(409).json({ message: 'Boarding must be recorded before the driver starts the trip.' });
-    if (action === 'boarded') {
-      booking.boardedAt = new Date();
-      await booking.save();
-      return res.status(200).json({ booking, message: 'Passenger marked as boarded.' });
+    if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can update passenger attendance.' });
+    if (!['CONFIRMED', 'booked'].includes(booking.status) || (booking.rideId.tripStatus || 'not_started') !== 'not_started') {
+      return res.status(409).json({ message: 'Attendance can only be recorded for confirmed passengers before the trip starts.' });
     }
-    booking.status = 'no_show';
+    if ((booking.attendance || 'pending') !== 'pending') return res.status(409).json({ message: 'Attendance has already been recorded.' });
+    booking.attendance = attendance;
+    if (attendance === 'no_show') {
+      booking.status = 'NO_SHOW';
+      if (booking.seatId) {
+        const ride = await Ride.findOneAndUpdate(
+          { _id: booking.rideId._id, seatLocks: { $elemMatch: { bookingId: booking._id, status: 'booked' } } },
+          { $inc: { seats: 1 }, $set: { 'seatLocks.$.status': 'available', 'seatLocks.$.userId': null, 'seatLocks.$.bookingId': null, 'seatLocks.$.holdExpiresAt': null } },
+          { new: true }
+        );
+        if (ride) emitSeatUpdated(ride._id, buildSeatSnapshot(ride));
+      }
+    } else {
+      booking.boardedAt = new Date();
+    }
     await booking.save();
-    await releaseLocksForCancellation({ rideId: booking.rideId._id, bookingId: booking._id });
-    await Ride.updateOne({ _id: booking.rideId._id }, { $inc: { seats: 1 } });
-    return res.status(200).json({ booking, message: 'Passenger marked as no-show and seat released.' });
+    return res.status(200).json({ booking });
   } catch (error) {
-    return res.status(500).json({ message: error.message || 'Unable to update passenger boarding.' });
+    return res.status(500).json({ message: error.message || 'Unable to update attendance.' });
   }
 };
 
-module.exports = { bookRide, getMyBookings, cancelBooking, getMyBookingForRide, getIncomingBookings, respondToBooking, selectPaymentMethod, submitPayment, verifyPayment, markPassengerStatus };
+const markPassengerStatus = async (req, res) => {
+  req.body = { ...(req.body || {}), attendance: req.body?.action || req.body?.attendance };
+  return updateBookingAttendance(req, res);
+};
+
+const confirmCashCollection = async (req, res) => {
+  try {
+    const booking = await Booking.findById(req.params.id).populate('rideId');
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can confirm cash collection.' });
+    if (booking.status !== 'COMPLETED' || booking.payment_method !== 'CASH' || booking.payment_status !== 'UNPAID') {
+      return res.status(409).json({ message: 'Cash can be confirmed after the trip is complete.' });
+    }
+    booking.payment_status = 'PAID';
+    await booking.save();
+    return res.status(200).json({ booking, message: 'Cash collection confirmed.' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to confirm cash collection.' });
+  }
+};
+
+const submitBookingReview = async (req, res) => {
+  try {
+    const rating = Number(req.body?.rating);
+    const comment = String(req.body?.comment || '').trim();
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Choose a rating from 1 to 5 stars.' });
+    if (comment.length > 1000) return res.status(400).json({ message: 'Review comments must be 1000 characters or fewer.' });
+    const booking = await Booking.findOne({ _id: req.params.id, passengerId: req.user.id });
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (booking.status !== 'COMPLETED') return res.status(409).json({ message: 'You can review the driver after the trip is complete.' });
+    if (booking.review?.submittedAt) return res.status(409).json({ message: 'A review has already been submitted for this trip.' });
+    booking.review = { rating, comment, submittedAt: new Date() };
+    await booking.save();
+    return res.status(201).json({ booking, message: 'Review submitted.' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to submit your review.' });
+  }
+};
+
+const submitPassengerReview = async (req, res) => {
+  try {
+    const rating = Number(req.body?.rating);
+    const comment = String(req.body?.comment || '').trim();
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) return res.status(400).json({ message: 'Choose a rating from 1 to 5 stars.' });
+    if (comment.length > 1000) return res.status(400).json({ message: 'Review comments must be 1000 characters or fewer.' });
+    const booking = await Booking.findById(req.params.id).populate('rideId');
+    if (!booking) return res.status(404).json({ message: 'Booking not found.' });
+    if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can review the passenger.' });
+    if (booking.status !== 'COMPLETED') return res.status(409).json({ message: 'You can review the passenger after the trip is complete.' });
+    if (booking.passengerReview?.submittedAt) return res.status(409).json({ message: 'A passenger review has already been submitted for this trip.' });
+    booking.passengerReview = { rating, comment, submittedAt: new Date() };
+    await booking.save();
+    return res.status(201).json({ booking, message: 'Passenger review submitted.' });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to submit passenger review.' });
+  }
+};
+
+module.exports = { bookRide, getMyBookings, cancelBooking, getMyBookingForRide, getIncomingBookings, respondToBooking, selectPaymentMethod, submitPayment, verifyPayment, updateBookingAttendance, markPassengerStatus, confirmCashCollection, submitBookingReview, submitPassengerReview };
