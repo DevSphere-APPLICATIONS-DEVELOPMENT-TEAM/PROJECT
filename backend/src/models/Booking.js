@@ -19,7 +19,7 @@ const bookingSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver'],
+      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver', 'NO_SHOW'],
       default: 'requested',
     },
     originalFare: { type: Number, required: true },
@@ -27,6 +27,18 @@ const bookingSchema = new mongoose.Schema(
     payment_method: { type: String, enum: ['CASH', 'ONLINE'], default: null },
     payment_status: { type: String, enum: ['UNPAID', 'AWAITING_CONFIRMATION', 'PAID', 'REJECTED'], default: 'UNPAID' },
     payment_proof_url: { type: String, default: null },
+    confirmedAt: { type: Date, default: null },
+    attendance: { type: String, enum: ['pending', 'boarded', 'no_show'], default: 'pending' },
+    review: {
+      rating: { type: Number, min: 1, max: 5, default: null },
+      comment: { type: String, maxlength: 1000, default: '' },
+      submittedAt: { type: Date, default: null },
+    },
+    passengerReview: {
+      rating: { type: Number, min: 1, max: 5, default: null },
+      comment: { type: String, maxlength: 1000, default: '' },
+      submittedAt: { type: Date, default: null },
+    },
     lastOfferBy: { type: String, enum: ['passenger', 'driver'], default: 'passenger' },
     offerHistory: [{
       offeredBy: { type: String, enum: ['passenger', 'driver'], required: true },

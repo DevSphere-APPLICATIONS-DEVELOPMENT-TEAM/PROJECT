@@ -26,6 +26,12 @@
     "plugins": [
       "expo-router",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow CampusRide to share your location with passengers during an active trip."
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#FFF8EF",

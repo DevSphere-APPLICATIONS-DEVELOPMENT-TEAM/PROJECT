@@ -53,6 +53,7 @@ function countdown(departure: Date, now: number) {
 export default function HomeScreen() {
   const router = useRouter();
   const [nearestTrip, setNearestTrip] = useState<UpcomingTrip | null>(null);
+  const [activeTrip, setActiveTrip] = useState<UpcomingTrip | null>(null);
   const [loadingTrip, setLoadingTrip] = useState(true);
   const [tripError, setTripError] = useState("");
   const [user, setUser] = useState<User | null>(null);
@@ -92,17 +93,22 @@ export default function HomeScreen() {
         ridesResponse.json().catch(() => ({})),
       ]);
       const candidates: UpcomingTrip[] = [];
+      const activeCandidates: UpcomingTrip[] = [];
 
       if (bookingResponse.ok) {
-        (Array.isArray(bookingData.bookings) ? bookingData.bookings as Booking[] : [])
-          .filter((booking) => ["booked", "CONFIRMED"].includes(booking.status) && booking.rideId?.status === "approved")
-          .forEach((booking) => { if (booking.rideId) candidates.push({ ...booking.rideId, mode: "booked" }); });
+        (Array.isArray(bookingData.bookings) ? bookingData.bookings as Booking[] : []).forEach((booking) => {
+          if (!booking.rideId || booking.rideId.status !== "approved") return;
+          if (booking.status === "IN_PROGRESS" || booking.rideId.tripStatus === "en_route") activeCandidates.push({ ...booking.rideId, mode: "booked" });
+          else if (["booked", "CONFIRMED"].includes(booking.status)) candidates.push({ ...booking.rideId, mode: "booked" });
+        });
       }
       if (ridesResponse.ok) {
-        (Array.isArray(ridesData.rides) ? ridesData.rides as Ride[] : [])
-          .filter((ride) => ride.status === "approved")
-          .forEach((ride) => candidates.push({ ...ride, mode: "driving" }));
+        (Array.isArray(ridesData.rides) ? ridesData.rides as Ride[] : []).filter((ride) => ride.status === "approved").forEach((ride) => {
+          if (ride.tripStatus === "en_route") activeCandidates.push({ ...ride, mode: "driving" });
+          else candidates.push({ ...ride, mode: "driving" });
+        });
       }
+      setActiveTrip(activeCandidates[0] || null);
 
       const futureTrips = candidates
         .map((trip) => ({ trip, departure: getDeparture(trip) }))
@@ -112,6 +118,7 @@ export default function HomeScreen() {
     } catch (error) {
       console.log("Unable to load dashboard data:", error);
       setNearestTrip(null);
+      setActiveTrip(null);
       setTripError("We couldn’t load your trips. Check your connection and try again.");
     } finally {
       setLoadingTrip(false);
@@ -206,6 +213,11 @@ export default function HomeScreen() {
           } as Href);
         }}
       />
+      {activeTrip && <TouchableOpacity style={styles.activeTripWindow} onPress={() => router.push({ pathname: "/ride-details", params: { rideId: activeTrip._id } } as Href)} accessibilityRole="button">
+        <View style={styles.activeTripIndicator} />
+        <View style={styles.activeTripCopy}><Text style={styles.activeTripTitle}>Trip in progress · {activeTrip.mode === "driving" ? "You’re driving" : "You’re riding"}</Text><Text style={styles.activeTripRoute} numberOfLines={1}>{activeTrip.pickup} → {activeTrip.destination}</Text></View>
+        <Text style={styles.activeTripAction}>Open ›</Text>
+      </TouchableOpacity>}
       <NavBar active="home" />
     </View>
   );
@@ -259,6 +271,12 @@ const styles = StyleSheet.create({
   tripDate: { fontSize: 13, fontWeight: "600", color: "#403930" },
   tripTime: { fontSize: 12, color: "#7b7065", marginTop: 2 },
   detailsButton: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: "#F28A24", borderRadius: 10, paddingHorizontal: 14 },
+  activeTripWindow: { position: "absolute", left: 14, right: 14, bottom: 82, zIndex: 50, elevation: 8, minHeight: 68, borderRadius: 15, borderWidth: 1, borderColor: "#F1E7DB", backgroundColor: "#FFFFFF", flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 13, shadowColor: "#70451E", shadowOpacity: 0.12, shadowRadius: 10, shadowOffset: { width: 0, height: 3 } },
+  activeTripIndicator: { width: 10, height: 10, borderRadius: 5, backgroundColor: "#F28A24" },
+  activeTripCopy: { flex: 1, minWidth: 0 },
+  activeTripTitle: { fontSize: 12, fontWeight: "800", color: "#A15B17" },
+  activeTripRoute: { marginTop: 4, fontSize: 11, color: "#71665B" },
+  activeTripAction: { fontSize: 12, fontWeight: "800", color: "#F28A24" },
   detailsButtonText: { fontSize: 12, color: "#fff", fontWeight: "bold" },
   detailsArrow: { fontSize: 18, color: "#fff", marginTop: -2 },
   emptyCard: { backgroundColor: "#fff", borderWidth: 1, borderColor: "#eee5dc", borderRadius: 15, padding: 20, alignItems: "center" },

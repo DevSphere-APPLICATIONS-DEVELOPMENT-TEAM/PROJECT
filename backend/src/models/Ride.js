@@ -70,7 +70,8 @@ const rideSchema = new mongoose.Schema(
     seats: {
       type: Number,
       required: true,
-      min: 1,
+      // Remaining capacity reaches zero when the final passenger is booked.
+      min: 0,
     },
 
     cost: {
@@ -97,6 +98,18 @@ const rideSchema = new mongoose.Schema(
       default: 'not_started',
     },
 
+    liveLocation: {
+      latitude: { type: Number, min: -90, max: 90, default: null },
+      longitude: { type: Number, min: -180, max: 180, default: null },
+      updatedAt: { type: Date, default: null },
+    },
+
+    safetyReports: [{
+      reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      message: { type: String, required: true, maxlength: 1000 },
+      createdAt: { type: Date, default: Date.now },
+    }],
+
     adminRemarks: {
       type: String,
       default: '',
@@ -116,5 +129,7 @@ const rideSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+rideSchema.index({ departureAt: 1 });
 
 module.exports = mongoose.model('Ride', rideSchema);

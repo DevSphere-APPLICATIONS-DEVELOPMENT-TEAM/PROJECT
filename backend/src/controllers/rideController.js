@@ -167,7 +167,7 @@ const getApprovedRides = async (req, res) => {
       };
     }
 
-    const rides = await Ride.find(filter)
+    const rides = await Ride.find(filter).select('-liveLocation -safetyReports')
       .populate('driverId', 'name profilePicture')
       .sort({ createdAt: -1 });
 
@@ -185,7 +185,7 @@ const getRideDetails = async (req, res) => {
     const ride = await Ride.findOne({
       _id: req.params.id,
       status: 'approved',
-    }).populate(
+    }).select('-safetyReports').populate(
       'driverId',
       'name matricNumber gender profilePicture'
     );
@@ -206,8 +206,13 @@ const getRideDetails = async (req, res) => {
       });
     }
 
+    const rideData = ride.toObject();
+    const isDriver = String(ride.driverId._id) === String(req.user.id);
+    const hasActiveBooking = isDriver || await Booking.exists({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'booked'] } });
+    if (!hasActiveBooking) rideData.liveLocation = null;
+
     res.status(200).json({
-      ride,
+      ride: rideData,
       driverApplication: {
         vehicleModel: driverApplication.vehicleModel,
         vehicleColor: driverApplication.vehicleColor,
@@ -254,7 +259,8 @@ const cancelRide = async (req, res) => {
     if (
       ride.status === 'cancelled' ||
       ride.status === 'completed' ||
-      ride.status === 'rejected'
+      ride.status === 'rejected' ||
+      (ride.tripStatus || 'not_started') !== 'not_started'
     ) {
       return res.status(400).json({
         message: 'This ride cannot be cancelled.',
@@ -321,13 +327,32 @@ const updateTripStatus = async (req, res) => {
       });
     }
 
+    if (tripStatus === 'en_route') {
+      const confirmedBookings = await Booking.find({ rideId: ride._id, status: { $in: ['CONFIRMED', 'booked'] } }).select('attendance').lean();
+      if (confirmedBookings.some((booking) => !['boarded', 'no_show'].includes(booking.attendance))) {
+        return res.status(409).json({ message: 'Record each confirmed passenger as boarded or no-show before starting the trip.' });
+      }
+    }
+
     ride.tripStatus = tripStatus;
 
+    let completedPassengerIds = [];
+    if (tripStatus === 'en_route') {
+      await Booking.updateMany({ rideId: ride._id, status: { $in: ['CONFIRMED', 'booked'] } }, { $set: { status: 'IN_PROGRESS' } });
+    }
     if (tripStatus === 'completed') {
       ride.status = 'completed';
+      const boardedBookings = await Booking.find({ rideId: ride._id, status: 'IN_PROGRESS', attendance: 'boarded' }).select('passengerId').lean();
+      completedPassengerIds = [...new Set(boardedBookings.map((booking) => String(booking.passengerId)))];
+      await Booking.updateMany({ rideId: ride._id, status: 'IN_PROGRESS' }, { $set: { status: 'COMPLETED' } });
     }
 
     await ride.save();
+
+    if (tripStatus === 'completed') {
+      await User.updateOne({ _id: ride.driverId }, { $inc: { completed_rides: 1 } });
+      if (completedPassengerIds.length) await User.updateMany({ _id: { $in: completedPassengerIds } }, { $inc: { completed_rides: 1 } });
+    }
 
     res.status(200).json({
       message: 'Trip status updated.',
@@ -340,8 +365,44 @@ const updateTripStatus = async (req, res) => {
   }
 };
 
+const updateLiveLocation = async (req, res) => {
+  try {
+    const latitude = Number(req.body?.latitude);
+    const longitude = Number(req.body?.longitude);
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      return res.status(400).json({ message: 'Provide valid latitude and longitude.' });
+    }
+    const ride = await Ride.findOne({ _id: req.params.id, driverId: req.user.id, status: 'approved', tripStatus: 'en_route' });
+    if (!ride) return res.status(409).json({ message: 'Live location is available only for your active trip.' });
+    ride.liveLocation = { latitude, longitude, updatedAt: new Date() };
+    await ride.save();
+    return res.status(200).json({ liveLocation: ride.liveLocation });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to update live location.' });
+  }
+};
+
+const submitSafetyReport = async (req, res) => {
+  try {
+    const message = String(req.body?.message || '').trim();
+    if (message.length < 5 || message.length > 1000) return res.status(400).json({ message: 'Describe the safety issue in 5 to 1000 characters.' });
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) return res.status(404).json({ message: 'Ride not found.' });
+    const isDriver = String(ride.driverId) === String(req.user.id);
+    const booking = isDriver ? null : await Booking.findOne({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'] } }).select('_id');
+    if (!isDriver && !booking) return res.status(403).json({ message: 'Only a ride participant can report a safety issue.' });
+    ride.safetyReports.push({ reporterId: req.user.id, message });
+    await ride.save();
+    return res.status(201).json({ message: 'Safety report saved.', report: ride.safetyReports[ride.safetyReports.length - 1] });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to save safety report.' });
+  }
+};
+
 module.exports = {
   updateTripStatus,
+  updateLiveLocation,
+  submitSafetyReport,
   publishRide,
   getApprovedRides,
   getRideDetails,

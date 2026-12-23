@@ -7,7 +7,7 @@ const getInbox = async (req, res) => {
       .populate('participants', 'name profilePicture')
       .populate('rideId', 'pickup destination departureDate departureTime')
       .sort({ updatedAt: -1 });
-    res.status(200).json({ conversations });
+    res.status(200).json({ currentUserId: String(req.user.id), conversations });
   } catch (error) { res.status(500).json({ message: error.message }); }
 };
 
@@ -19,7 +19,7 @@ const getOrCreateConversation = async (req, res) => {
     if (!recipient) return res.status(404).json({ message: 'User not found.' });
     let conversation = await Conversation.findOne({ participants: { $all: [req.user.id, userId], $size: 2 }, rideId: rideId || null });
     if (!conversation) conversation = await Conversation.create({ participants: [req.user.id, userId], rideId: rideId || null, messages: [] });
-    res.status(200).json({ conversation });
+    res.status(200).json({ currentUserId: String(req.user.id), conversation });
   } catch (error) { res.status(500).json({ message: error.message }); }
 };
 
@@ -30,7 +30,7 @@ const getMessages = async (req, res) => {
       .populate('messages.senderId', 'name');
     if (!conversation) return res.status(404).json({ message: 'Conversation not found.' });
     await Conversation.updateOne({ _id: conversation._id, 'messages.senderId': { $ne: req.user.id } }, { $set: { 'messages.$[message].readAt': new Date() } }, { arrayFilters: [{ 'message.senderId': { $ne: req.user.id }, 'message.readAt': null }] });
-    res.status(200).json({ conversation });
+    res.status(200).json({ currentUserId: String(req.user.id), conversation });
   } catch (error) { res.status(500).json({ message: error.message }); }
 };
 
