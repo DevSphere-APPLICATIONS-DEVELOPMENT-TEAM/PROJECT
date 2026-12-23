@@ -27,6 +27,12 @@ import {
 } from "../utils/departureSchedule";
 import { API_URL } from "../constants/api";
 import CampusMapPicker from "../components/CampusMapPicker";
+import {
+  MAX_PASSENGER_SEATS,
+  MIN_PASSENGER_SEATS,
+  clampPassengerSeats,
+  isValidPassengerSeatCount,
+} from "../constants/seats";
 
 export default function PublishRide() {
   const router = useRouter();
@@ -50,7 +56,7 @@ export default function PublishRide() {
     : location.address;
   const [depDate, setDepDate] = useState(""); // YYYY-MM-DD from picker
   const [depTime, setDepTime] = useState(""); // HH:mm from picker
-  const [seats, setSeats] = useState("");
+  const [seats, setSeats] = useState(String(MIN_PASSENGER_SEATS));
   const [cost, setCost] = useState("10.00");
   const [femalePassengersOnly, setFemalePassengersOnly] = useState(false);
   const [successModalVisible, setSuccessModalVisible] = useState(false);
@@ -135,8 +141,8 @@ export default function PublishRide() {
       return;
     }
 
-    if (!Number.isInteger(Number(seats)) || Number(seats) < 1) {
-      setFieldErrors({ seats: "Enter a whole number of seats, at least 1." });
+    if (!isValidPassengerSeatCount(Number(seats))) {
+      setFieldErrors({ seats: `Available seats must be a whole number between ${MIN_PASSENGER_SEATS} and ${MAX_PASSENGER_SEATS}.` });
       return;
     }
 
@@ -262,6 +268,14 @@ export default function PublishRide() {
   }
 
   // Approved driver: show Publish Ride form
+  const seatCount = clampPassengerSeats(seats);
+  const canDecrementSeats = seatCount > MIN_PASSENGER_SEATS;
+  const canIncrementSeats = seatCount < MAX_PASSENGER_SEATS;
+  const changeSeats = (delta: number) => {
+    setSeats(String(clampPassengerSeats(seatCount + delta)));
+    setFieldErrors((current) => ({ ...current, seats: "" }));
+  };
+
   return (
     <KeyboardAvoidingView
       style={styles.container}
@@ -369,26 +383,34 @@ export default function PublishRide() {
 
             <View style={styles.seatButtons}>
               <TouchableOpacity
-                style={styles.seatButton}
-                onPress={() =>
-                  { setSeats(String(Math.max(1, Number(seats) - 1))); setFieldErrors((current) => ({ ...current, seats: "" })); }
-                }
+                style={[styles.seatButton, !canDecrementSeats && styles.seatButtonDisabled]}
+                disabled={!canDecrementSeats}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease available seats"
+                accessibilityState={{ disabled: !canDecrementSeats }}
+                onPress={() => changeSeats(-1)}
               >
-                <Text style={styles.seatButtonText}>−</Text>
+                <Text style={[styles.seatButtonText, !canDecrementSeats && styles.seatButtonTextDisabled]}>−</Text>
               </TouchableOpacity>
 
-              <Text style={styles.seatNumber}>{seats}</Text>
+              <Text style={styles.seatNumber}>{seatCount}</Text>
               
               <TouchableOpacity
-                style={styles.seatButton}
-                onPress={() =>
-                  { setSeats(String(Number(seats) + 1)); setFieldErrors((current) => ({ ...current, seats: "" })); }
-                }
+                style={[styles.seatButton, !canIncrementSeats && styles.seatButtonDisabled]}
+                disabled={!canIncrementSeats}
+                accessibilityRole="button"
+                accessibilityLabel="Increase available seats"
+                accessibilityState={{ disabled: !canIncrementSeats }}
+                onPress={() => changeSeats(1)}
               >
-                <Text style={styles.seatButtonText}>+</Text>
+                <Text style={[styles.seatButtonText, !canIncrementSeats && styles.seatButtonTextDisabled]}>+</Text>
               </TouchableOpacity>
             </View>
           </View>
+          <Text style={styles.seatHelper}>
+            1–11 passenger seats (excluding driver). Only offer seats with seatbelts.
+          </Text>
+          <Text style={styles.seatCategory}>1–4: Sedan · 5–7: SUV/MPV · 8–11: Van</Text>
           {!!fieldErrors.seats && <Text style={styles.fieldError}>{fieldErrors.seats}</Text>}
         </View>
 
@@ -699,6 +721,35 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "600",
     color: "#FF781F",
+  },
+
+  seatButtonDisabled: {
+    backgroundColor: "#F4EFEB",
+    opacity: 0.55,
+  },
+
+  seatButtonTextDisabled: {
+    color: "#B8ADA4",
+  },
+
+  seatHelper: {
+    fontSize: 10,
+    color: "#A15B17",
+    marginTop: 10,
+    lineHeight: 15,
+  },
+
+  seatCategory: {
+    alignSelf: "flex-start",
+    fontSize: 10,
+    fontWeight: "600",
+    color: "#8A6A50",
+    backgroundColor: "#FFF0E5",
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    marginTop: 6,
+    overflow: "hidden",
   },
   costCard: {
     backgroundColor: "#FFFFFF",

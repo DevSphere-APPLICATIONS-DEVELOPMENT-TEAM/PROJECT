@@ -2,9 +2,8 @@ const Booking = require('../models/Booking');
 const Ride = require('../models/Ride');
 const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
-const { releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
+const { SEAT_IDS, releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
 const { emitSeatUpdated } = require('../socket/socketBus');
-const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
 
 const confirmHeldSeat = async (booking) => {
   if (!booking.seatId) return true;
@@ -208,7 +207,7 @@ const respondToBooking = async (req, res) => {
       if (booking.seatId) {
         const ride = await Ride.findById(booking.rideId._id).lean();
         if (!ride || !resolveEnabledSeatIds(ride).includes(booking.seatId)) return res.status(409).json({ message: 'The requested seat is no longer available.' });
-        if (!Array.isArray(ride.seatLocks) || ride.seatLocks.length < 4) await ensureSeatLocksSeeded(ride._id, ride.seatLocks);
+        if (!Array.isArray(ride.seatLocks) || ride.seatLocks.length < SEAT_IDS.length) await ensureSeatLocksSeeded(ride._id, ride.seatLocks);
         const holdExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
         reserved = await Ride.findOneAndUpdate({ _id: booking.rideId._id, status: 'approved', seats: { $gt: 0 }, seatLocks: { $elemMatch: { seatId: booking.seatId, $or: [{ status: 'available' }, { status: 'held', userId: booking.passengerId, holdExpiresAt: { $gt: new Date() } }] } } }, { $inc: { seats: -1 }, $set: { 'seatLocks.$[seat].status': 'held', 'seatLocks.$[seat].userId': booking.passengerId, 'seatLocks.$[seat].bookingId': booking._id, 'seatLocks.$[seat].holdExpiresAt': holdExpiresAt } }, { new: true, arrayFilters: [{ 'seat.seatId': booking.seatId, $or: [{ 'seat.status': 'available' }, { 'seat.status': 'held', 'seat.userId': booking.passengerId }] }] });
         booking.holdExpiresAt = holdExpiresAt;
