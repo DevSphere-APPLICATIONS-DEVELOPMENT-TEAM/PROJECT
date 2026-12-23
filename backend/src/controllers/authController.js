@@ -2,6 +2,8 @@
 const User = require('../models/User');
 const mongoose = require('mongoose');
 const DriverApplication = require('../models/DriverApplication');
+const Booking = require('../models/Booking');
+const Ride = require('../models/Ride');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
@@ -18,6 +20,35 @@ const emailTransporter = nodemailer.createTransport({
 // Temporary cooldown and verification expiry storage
 const otpCooldowns = new Map();
 const resetVerificationExpiries = new Map();
+
+const getReviewsForUser = async (userId, user) => {
+  const driverRideIds = await Ride.find({ driverId: userId }).distinct('_id');
+  const [asDriver, asPassenger, driverCancelledRideIds, passengerLateCancels, passengerNoShows] = await Promise.all([
+    Booking.find({ rideId: { $in: driverRideIds }, 'review.submittedAt': { $ne: null } })
+      .select('review rideId passengerId')
+      .populate('passengerId', 'name profilePicture')
+      .populate('rideId', 'pickup destination')
+      .lean(),
+    Booking.find({ passengerId: userId, 'passengerReview.submittedAt': { $ne: null } })
+      .select('passengerReview rideId')
+      .populate({ path: 'rideId', select: 'pickup destination driverId', populate: { path: 'driverId', select: 'name profilePicture' } })
+      .lean(),
+    Booking.find({ rideId: { $in: driverRideIds }, status: 'cancelled_by_driver', confirmedAt: { $ne: null } }).distinct('rideId'),
+    Booking.countDocuments({ passengerId: userId, status: 'cancelled', confirmedAt: { $ne: null } }),
+    Booking.countDocuments({ passengerId: userId, status: 'NO_SHOW' }),
+  ]);
+  const reviews = [
+    ...asDriver.map((booking) => ({ reviewer: booking.passengerId, targetRole: 'driver', ride: booking.rideId, ...booking.review })),
+    ...asPassenger.map((booking) => ({ reviewer: booking.rideId?.driverId, targetRole: 'passenger', ride: booking.rideId ? { pickup: booking.rideId.pickup, destination: booking.rideId.destination } : null, ...booking.passengerReview })),
+  ].filter((review) => review.reviewer && review.submittedAt).sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+  const averageRating = reviews.length ? reviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / reviews.length : null;
+  const completedRides = Number(user?.completed_rides || 0);
+  const lateCancelsAfterConfirm = driverCancelledRideIds.length + passengerLateCancels;
+  const noShows = passengerNoShows;
+  const reliabilityDenominator = completedRides + lateCancelsAfterConfirm + noShows;
+  const reliabilityPercent = reliabilityDenominator === 0 ? 100 : Math.round((completedRides / reliabilityDenominator) * 100);
+  return { reviews, averageRating, reviewCount: reviews.length, completedRides, lateCancelsAfterConfirm, noShows, reliabilityPercent };
+};
 
 const generateToken = (user) => {
   return jwt.sign(
@@ -166,7 +197,8 @@ const getProfile = async (req, res) => {
       });
     }
 
-    res.status(200).json({ user });
+    const reviewSummary = await getReviewsForUser(user._id, user);
+    res.status(200).json({ user, ...reviewSummary });
 
   } catch (error) {
     res.status(500).json({
@@ -183,7 +215,7 @@ const getPublicProfile = async (req, res) => {
     }
 
     const user = await User.findById(req.params.userId)
-      .select('name matricNumber gender profilePicture isDriver createdAt role');
+      .select('name matricNumber gender profilePicture isDriver createdAt role completed_rides');
 
     if (!user || user.role === 'admin') {
       return res.status(404).json({ message: 'Student profile not found.' });
@@ -194,7 +226,8 @@ const getPublicProfile = async (req, res) => {
           .select('vehicleModel vehicleColor plateNumber status')
       : null;
 
-    return res.status(200).json({ user, driverApplication });
+    const reviewSummary = await getReviewsForUser(user._id, user);
+    return res.status(200).json({ user, driverApplication, ...reviewSummary });
   } catch (error) {
     return res.status(500).json({ message: 'Unable to retrieve student profile.' });
   }

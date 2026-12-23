@@ -14,6 +14,7 @@ type PublicUser = {
   profilePicture?: string | null;
   isDriver?: boolean;
   createdAt?: string;
+  completed_rides?: number;
 };
 
 type DriverApplication = {
@@ -21,6 +22,7 @@ type DriverApplication = {
   vehicleColor?: string;
   plateNumber?: string;
 };
+type ReceivedReview = { reviewer?: { name?: string }; targetRole?: "driver" | "passenger"; rating?: number; comment?: string; submittedAt?: string; ride?: { pickup?: string; destination?: string } };
 
 export default function UserProfileScreen() {
   const router = useRouter();
@@ -30,6 +32,9 @@ export default function UserProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [reviews, setReviews] = useState<ReceivedReview[]>([]);
+  const [completedRides, setCompletedRides] = useState(0);
+  const [reliabilityPercent, setReliabilityPercent] = useState(100);
 
   useEffect(() => {
     let active = true;
@@ -64,6 +69,9 @@ export default function UserProfileScreen() {
         if (active) {
           setUser(profile);
           setVehicle(driverApplication || null);
+          setReviews(Array.isArray(data.reviews) ? data.reviews : []);
+          setCompletedRides(Number(data.completedRides ?? profile.completed_rides ?? 0));
+          setReliabilityPercent(Number(data.reliabilityPercent ?? 100));
           setAvatarFailed(false);
         }
       } catch (err) {
@@ -97,12 +105,23 @@ export default function UserProfileScreen() {
               <Info label="Campus member since" value={user.createdAt && !Number.isNaN(new Date(user.createdAt).getTime()) ? new Date(user.createdAt).toLocaleDateString() : undefined} />
             </View>
 
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Ride statistics</Text>
+              <Info label="Completed rides" value={String(completedRides)} />
+              <Info label="Reliability" value={`${reliabilityPercent}%`} />
+            </View>
+
             {vehicle && <View style={styles.card}>
               <Text style={styles.sectionTitle}>Vehicle information</Text>
               <Info label="Vehicle model" value={vehicle.vehicleModel} />
               <Info label="Vehicle colour" value={vehicle.vehicleColor} />
               <Info label="Plate number" value={vehicle.plateNumber} />
             </View>}
+
+            <View style={styles.card}>
+              <Text style={styles.sectionTitle}>Reviews received{reviews.length ? ` · ${(reviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / reviews.length).toFixed(1)} ★` : ""}</Text>
+              {reviews.length === 0 ? <Text style={styles.reviewEmpty}>No completed trip reviews yet.</Text> : reviews.slice(0, 5).map((review, index) => <View key={`${review.submittedAt}-${index}`} style={styles.reviewItem}><Text style={styles.reviewAuthor}>{review.reviewer?.name || "CampusRide user"} · {review.rating}/5 ★</Text><Text style={styles.reviewTrip}>{review.ride?.pickup || "Ride"} → {review.ride?.destination || ""}</Text>{review.comment ? <Text style={styles.reviewComment}>{review.comment}</Text> : null}</View>)}
+            </View>
 
             <TouchableOpacity style={styles.messageButton} onPress={() => router.push({ pathname: "/messages", params: { userId: user._id, ...(rideId ? { rideId } : {}) } })}>
               <Text style={styles.messageText}>Message {((user.name || "").trim().split(/\s+/).filter(Boolean)[0] || "student")}</Text>
@@ -133,6 +152,11 @@ const styles = StyleSheet.create({
   role: { marginTop: 5, color: "#8b6744", fontSize: 12 },
   card: { backgroundColor: "#fff", borderRadius: 14, padding: 16, marginBottom: 13, borderWidth: 1, borderColor: "#eee5dc" },
   sectionTitle: { fontSize: 15, fontWeight: "bold", color: "#292929", marginBottom: 8 },
+  reviewEmpty: { color: "#81776D", fontSize: 12 },
+  reviewItem: { borderTopWidth: 1, borderTopColor: "#F2EEE8", paddingVertical: 10, gap: 4 },
+  reviewAuthor: { fontSize: 12, fontWeight: "700", color: "#39332D" },
+  reviewTrip: { color: "#8A7F74", fontSize: 10 },
+  reviewComment: { color: "#5B5148", fontSize: 12, lineHeight: 17 },
   infoRow: { flexDirection: "row", justifyContent: "space-between", gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#f2eee9" },
   infoLabel: { fontSize: 12, color: "#888" },
   infoValue: { flexShrink: 1, textAlign: "right", fontSize: 12, fontWeight: "600", color: "#39332d", textTransform: "capitalize" },
