@@ -38,11 +38,16 @@ type UseSeatSocketOptions = {
   enabled?: boolean;
 };
 
+/**
+ * Manages real-time Socket.IO seat locks, local hold countdowns, and seat actions for a ride.
+ */
 export function useSeatSocket({
-  rideId,
+  rideId: rawRideId,
   currentUserId,
   enabled = true,
 }: UseSeatSocketOptions) {
+  // Normalize rideId to prevent empty or whitespace-only room joins
+  const rideId = rawRideId?.trim();
   const [seats, setSeats] = useState<Partial<Record<SeatId, SeatLockInfo>>>({});
   const [rawSeatStatuses, setRawSeatStatuses] = useState<
     Partial<Record<SeatId, SeatStatus>>
@@ -61,7 +66,8 @@ export function useSeatSocket({
   const expiredRefreshTriggeredRef = useRef<string | null>(null);
 
   const applySnapshot = useCallback((payload: SeatSnapshotPayload) => {
-    if (!payload || (rideId && payload.rideId && payload.rideId !== rideId)) {
+    if (!payload || typeof payload !== "object") return;
+    if (rideId && payload.rideId && payload.rideId !== rideId) {
       return;
     }
 
