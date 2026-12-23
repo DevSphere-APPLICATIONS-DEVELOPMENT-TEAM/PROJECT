@@ -10,6 +10,10 @@ const {
   getMyBookingForRide,
   getIncomingBookings,
   respondToBooking,
+  updateBookingAttendance,
+  confirmCashCollection,
+  submitBookingReview,
+  submitPassengerReview,
 } = require('../controllers/bookingController');
 
 const {
@@ -20,6 +24,7 @@ const {
   cancelRide,
   updateTripStatus,
   updateLiveLocation,
+  submitSafetyReport,
   getLiveLocation,
 } = require('../controllers/rideController');
 
@@ -37,6 +42,10 @@ router.get('/approved', authMiddleware, getApprovedRides);
 router.get('/my-bookings', authMiddleware, getMyBookings);
 router.get('/incoming-bookings', authMiddleware, getIncomingBookings);
 router.post('/bookings/:bookingId/respond', authMiddleware, respondToBooking);
+router.patch('/bookings/:id/attendance', authMiddleware, updateBookingAttendance);
+router.post('/bookings/:id/confirm-cash', authMiddleware, confirmCashCollection);
+router.post('/bookings/:id/review', authMiddleware, submitBookingReview);
+router.post('/bookings/:id/passenger-review', authMiddleware, submitPassengerReview);
 router.post('/:id/book', authMiddleware, bookRide);
 router.get('/:id/my-booking', authMiddleware, getMyBookingForRide);
 router.delete('/:id/book', authMiddleware, cancelBooking);
@@ -55,6 +64,7 @@ router.put('/:id/cancel', authMiddleware, cancelRide);
 // Driver updates trip status
 router.put('/:id/trip-status', authMiddleware, updateTripStatus);
 router.put('/:id/live-location', authMiddleware, updateLiveLocation);
+router.post('/:id/safety-report', authMiddleware, submitSafetyReport);
 router.get('/:id/live-location', authMiddleware, getLiveLocation);
 
 module.exports = router;

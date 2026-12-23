@@ -1,8 +1,9 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -14,9 +15,6 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NavBar from "../components/NavBar";
-import TripSafetyActions from "../components/TripSafetyActions";
-import * as ImagePicker from "expo-image-picker";
-import * as ImageManipulator from "expo-image-manipulator";
 import { API_URL } from "../constants/api";
 import {
   displayDepartureDate,
@@ -33,6 +31,7 @@ type BookedRide = {
   cost: number;
   status: string;
   tripStatus?: string;
+  liveLocation?: { latitude: number; longitude: number; updatedAt?: string | null };
   driverId?: { _id?: string; name?: string } | null;
 };
 
@@ -44,12 +43,13 @@ type Booking = {
   payment_method?: "CASH" | "ONLINE" | null;
   payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED";
   payment_proof_url?: string | null;
+  review?: { rating?: number | null; comment?: string; submittedAt?: string | null };
   driverQrUrl?: string;
   holdExpiresAt?: string | null;
   lastOfferBy?: "driver" | "passenger";
   rideId: BookedRide | null;
 };
-type IncomingBooking = { _id: string; status: string; seatId?: string; boardedAt?: string | null; holdExpiresAt?: string | null; currentFare?: number; lastOfferBy?: "driver" | "passenger"; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerId?: { _id: string; name?: string }; rideId?: { _id: string; pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
+type IncomingBooking = { _id: string; status: string; seatId?: string; attendance?: "pending" | "boarded" | "no_show"; boardedAt?: string | null; currentFare: number; lastOfferBy?: "driver" | "passenger"; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerReview?: { rating?: number | null; comment?: string; submittedAt?: string | null }; passengerId?: { _id: string; name?: string }; rideId?: { _id?: string; pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
 
 type PublishedRide = {
   _id: string;
@@ -62,6 +62,7 @@ type PublishedRide = {
   seats: number;
   status: string;
   tripStatus?: string;
+  liveLocation?: { latitude: number; longitude: number; updatedAt?: string | null };
 };
 
 export default function ActivityScreen() {
@@ -75,45 +76,18 @@ export default function ActivityScreen() {
   const [paymentActionId, setPaymentActionId] = useState<string | null>(null);
   const [paymentError, setPaymentError] = useState("");
   const [paymentErrorBookingId, setPaymentErrorBookingId] = useState<string | null>(null);
-  const [receiptDrafts, setReceiptDrafts] = useState<Record<string, string>>({});
-  const [counterDrafts, setCounterDrafts] = useState<Record<string, string>>({});
+  const [tripActionId, setTripActionId] = useState<string | null>(null);
+  const [tripActionError, setTripActionError] = useState("");
+  const [fareDrafts, setFareDrafts] = useState<Record<string, string>>({});
+  const [reviewRatings, setReviewRatings] = useState<Record<string, number>>({});
+  const [reviewComments, setReviewComments] = useState<Record<string, string>>({});
+  const [passengerReviewRatings, setPassengerReviewRatings] = useState<Record<string, number>>({});
+  const [passengerReviewComments, setPassengerReviewComments] = useState<Record<string, string>>({});
 
-  const updateBoarding = async (bookingId: string, action: "boarded" | "no_show") => {
-    try {
-      setPaymentActionId(bookingId);
-      const token = await AsyncStorage.getItem("token");
-      if (!token) throw new Error("Please log in again.");
-      const response = await fetch(`${API_URL}/bookings/${bookingId}/boarding`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to update boarding status.");
-      await loadBookings();
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to update boarding status.");
-      setPaymentErrorBookingId(bookingId);
-    } finally {
-      setPaymentActionId(null);
-    }
-  };
 
-  const respondToOffer = async (bookingId: string, action: "accept" | "decline" | "counter") => {
+  const loadBookings = useCallback(async (silent = false) => {
     try {
-      const token = await AsyncStorage.getItem("token");
-      if (!token) throw new Error("Please log in again.");
-      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/respond`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ action, fare: counterDrafts[bookingId] }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to respond to offer.");
-      setPaymentError("");
-      setCounterDrafts((drafts) => ({ ...drafts, [bookingId]: "" }));
-      await loadBookings();
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to respond to offer.");
-      setPaymentErrorBookingId(bookingId);
-    }
-  };
-
-  const loadBookings = useCallback(async () => {
-    try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError("");
       const token = await AsyncStorage.getItem("token");
       if (!token) throw new Error("Please log in again to view your bookings.");
@@ -141,15 +115,15 @@ export default function ActivityScreen() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to load your rides.");
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
-  const respondToRequest = async (bookingId: string, action: "accept" | "decline") => {
+  const respondToRequest = async (bookingId: string, action: "accept" | "decline" | "counter") => {
     const token = await AsyncStorage.getItem("token");
     const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/respond`, {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ action }),
+      body: JSON.stringify({ action, ...(action === "counter" ? { fare: Number(fareDrafts[bookingId]) } : {}) }),
     });
     const data = await response.json();
     if (!response.ok) {
@@ -157,69 +131,8 @@ export default function ActivityScreen() {
       else Alert.alert("Booking request", data.message || "Unable to update request.");
       return;
     }
+    setFareDrafts((drafts) => { const next = { ...drafts }; delete next[bookingId]; return next; });
     await loadBookings();
-  };
-
-  const choosePayment = async (bookingId: string, method: "CASH" | "ONLINE") => {
-    try {
-      setPaymentActionId(bookingId);
-      setPaymentError("");
-      setPaymentErrorBookingId(null);
-      const token = await AsyncStorage.getItem("token");
-      if (!token) throw new Error("Please log in again.");
-      const response = await fetch(`${API_URL}/bookings/${bookingId}/payment-method`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ payment_method: method }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to start payment.");
-      setBookings((items) => items.map((item) => item._id === bookingId ? { ...item, ...data.booking, driverQrUrl: data.driver_qr_url || item.driverQrUrl } : item));
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to start payment.");
-      setPaymentErrorBookingId(bookingId);
-    } finally {
-      setPaymentActionId(null);
-    }
-  };
-
-  const chooseReceipt = async (bookingId: string) => {
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) throw new Error("Allow photo access to select your payment receipt.");
-      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.8 });
-      if (result.canceled || !result.assets?.[0]?.uri) return;
-      const processed = await ImageManipulator.manipulateAsync(result.assets[0].uri, [{ resize: { width: 900 } }], { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true });
-      if (!processed.base64) throw new Error("Could not read the selected receipt image.");
-      setReceiptDrafts((items) => ({ ...items, [bookingId]: `data:image/jpeg;base64,${processed.base64}` }));
-      setPaymentError("");
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to select the receipt image.");
-      setPaymentErrorBookingId(bookingId);
-    }
-  };
-
-  const submitReceipt = async (bookingId: string) => {
-    const proof = receiptDrafts[bookingId];
-    if (!proof) {
-      setPaymentError("Upload a receipt screenshot first.");
-      setPaymentErrorBookingId(bookingId);
-      return;
-    }
-    try {
-      setPaymentActionId(bookingId);
-      const token = await AsyncStorage.getItem("token");
-      const response = await fetch(`${API_URL}/bookings/${bookingId}/submit-payment`, { method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ payment_proof_url: proof }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Unable to submit payment proof.");
-      setReceiptDrafts((items) => { const next = { ...items }; delete next[bookingId]; return next; });
-      await loadBookings();
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : "Unable to submit payment proof.");
-      setPaymentErrorBookingId(bookingId);
-    } finally {
-      setPaymentActionId(null);
-    }
   };
 
   const verifyPayment = async (bookingId: string, decision: "confirm" | "reject") => {
@@ -238,11 +151,113 @@ export default function ActivityScreen() {
     }
   };
 
+  const updateAttendance = async (bookingId: string, attendance: "boarded" | "no_show") => {
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/attendance`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ attendance }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to update passenger attendance.");
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to update passenger attendance.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
+  const updateTripStatus = async (rideId: string, tripStatus: string) => {
+    try {
+      setTripActionId(rideId);
+      setTripActionError("");
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/${rideId}/trip-status`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ tripStatus }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to update trip status.");
+      await loadBookings();
+    } catch (err) {
+      setTripActionError(err instanceof Error ? err.message : "Unable to update trip status.");
+    } finally {
+      setTripActionId(null);
+    }
+  };
+
+  const confirmCashCollection = async (bookingId: string) => {
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/confirm-cash`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to confirm cash collection.");
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to confirm cash collection.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
+  const submitReview = async (bookingId: string) => {
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/review`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: reviewRatings[bookingId] || 0, comment: reviewComments[bookingId] || "" }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to submit your review.");
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to submit your review.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
+  const submitPassengerReview = async (bookingId: string) => {
+    try {
+      setPaymentActionId(bookingId);
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/bookings/${bookingId}/passenger-review`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: passengerReviewRatings[bookingId] || 0, comment: passengerReviewComments[bookingId] || "" }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to submit passenger review.");
+      await loadBookings();
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to submit passenger review.");
+      setPaymentErrorBookingId(bookingId);
+    } finally {
+      setPaymentActionId(null);
+    }
+  };
+
   useFocusEffect(
     useCallback(() => {
       loadBookings();
     }, [loadBookings])
   );
+
+  useEffect(() => {
+    if (!bookings.some((booking) => booking.status === "IN_PROGRESS")) return;
+    const timer = setInterval(() => loadBookings(true), 15000);
+    return () => clearInterval(timer);
+  }, [bookings, loadBookings]);
 
   const cancelBooking = async (rideId: string) => {
     try {
@@ -339,7 +354,7 @@ export default function ActivityScreen() {
           <View style={styles.stateCard}>
             <Text style={styles.emptyTitle}>Unable to load bookings</Text>
             <Text style={styles.stateText}>{error}</Text>
-            <TouchableOpacity style={styles.retryButton} onPress={loadBookings}>
+            <TouchableOpacity style={styles.retryButton} onPress={() => loadBookings()}>
               <Text style={styles.retryText}>Try Again</Text>
             </TouchableOpacity>
           </View>
@@ -360,13 +375,13 @@ export default function ActivityScreen() {
               const ride = booking.rideId;
               if (!ride) return null;
               const cancelledByDriver = booking.status === "cancelled_by_driver" || ride.status === "cancelled";
-              const isActive = !cancelledByDriver && ride.status === "approved" && ["requested", "countered", "APPROVED", "approved_pending_payment", "payment_failed", "CONFIRMED", "booked", "in_progress"].includes(booking.status);
+              const isActive = !cancelledByDriver && booking.status !== "NO_SHOW" && ride.status === "approved";
               return (
                 <View key={booking._id} style={styles.bookingCard}>
                   <View style={styles.cardTop}>
                     <Text style={styles.cardTitle}>Passenger booking</Text>
-                    <Text style={[styles.bookedBadge, cancelledByDriver && styles.cancelledBadge]}>
-                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : ["APPROVED", "approved_pending_payment"].includes(booking.status) ? "Seat held · payment needed" : booking.status === "expired" ? "Hold expired" : booking.status === "payment_failed" ? "Payment failed · retry or choose cash" : booking.status === "rejected" ? "Request declined" : booking.status === "no_show" ? "No-show" : booking.status === "in_progress" ? "Trip in progress" : booking.status === "completed" || ride.status === "completed" ? "Trip completed" : "Confirmed"}
+                    <Text style={[styles.bookedBadge, (cancelledByDriver || booking.status === "NO_SHOW") && styles.cancelledBadge]}>
+                      {cancelledByDriver ? "Cancelled by driver" : booking.status === "requested" ? "Awaiting driver" : booking.status === "countered" ? "Fare offer pending" : booking.status === "NO_SHOW" ? "No-show" : ["APPROVED", "approved_pending_payment"].includes(booking.status) ? "Awaiting payment" : ride.status === "completed" || booking.status === "COMPLETED" ? "Completed" : booking.status === "IN_PROGRESS" ? "Trip in progress" : "Confirmed"}
                     </Text>
                   </View>
                   <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
@@ -380,39 +395,23 @@ export default function ActivityScreen() {
                   {cancelledByDriver && <Text style={styles.cancelNotice}>The driver cancelled this ride. Your booking is no longer active.</Text>}
                   {booking.status === "requested" && <Text style={styles.workflowHint}>Your {booking.seatId ? booking.seatId.replaceAll("_", " ") : "seat"} request is waiting for driver approval.</Text>}
                   {booking.status === "countered" && <Text style={styles.workflowHint}>Current fare offer: RM {Number(booking.currentFare || ride.cost).toFixed(2)}. Reply to the driver in Messages to continue negotiation.</Text>}
-                  {booking.status === "countered" && booking.lastOfferBy === "driver" && <View style={styles.offerControls}><TextInput value={counterDrafts[booking._id] || ""} onChangeText={(value) => setCounterDrafts((drafts) => ({ ...drafts, [booking._id]: value }))} placeholder="Your counter fare (RM)" keyboardType="decimal-pad" style={styles.offerInput} /><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(booking._id, "accept")}><Text style={styles.detailsText}>Accept RM {Number(booking.currentFare || ride.cost).toFixed(2)}</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToOffer(booking._id, "decline")}><Text style={styles.cancelText}>Reject offer</Text></TouchableOpacity><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(booking._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity></View>}
-                  {paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
-                  {["APPROVED", "approved_pending_payment", "payment_failed"].includes(booking.status) && <View style={styles.paymentPanel}>
-                    <Text style={styles.paymentTitle}>Driver approved your seat · agreed fare RM {Number(booking.currentFare || ride.cost).toFixed(2)}</Text>
-                    {booking.holdExpiresAt && <Text style={styles.workflowHint}>Seat held until {new Date(booking.holdExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</Text>}
-                    {booking.payment_status === "AWAITING_CONFIRMATION" && <Text style={styles.workflowHint}>Awaiting Driver Confirmation. The driver is checking your payment proof.</Text>}
-                    {booking.payment_status === "REJECTED" && <Text style={styles.paymentError}>Payment was not received. You can retry with QR or switch to cash.</Text>}
-                    {paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
-                    {booking.payment_method === "ONLINE" && booking.payment_status !== "AWAITING_CONFIRMATION" && booking.driverQrUrl && <Image source={{ uri: booking.driverQrUrl }} style={styles.qrImage} resizeMode="contain" />}
-                    {booking.payment_method === "ONLINE" && booking.payment_status !== "AWAITING_CONFIRMATION" && <>
-                      {receiptDrafts[booking._id] ? <Image source={{ uri: receiptDrafts[booking._id] }} style={styles.receiptPreview} resizeMode="contain" /> : null}
-                      <View style={styles.actions}>
-                        <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => chooseReceipt(booking._id)}><Text style={styles.detailsText}>{receiptDrafts[booking._id] ? "Replace receipt screenshot" : "Upload receipt screenshot"}</Text></TouchableOpacity>
-                        <TouchableOpacity disabled={paymentActionId === booking._id || !receiptDrafts[booking._id]} style={[styles.detailsButton, !receiptDrafts[booking._id] && styles.disabledButton]} onPress={() => submitReceipt(booking._id)}><Text style={styles.detailsText}>{paymentActionId === booking._id ? "Sending…" : "I Have Paid"}</Text></TouchableOpacity>
-                      </View>
-                    </>}
-                    {booking.payment_status !== "AWAITING_CONFIRMATION" && <View style={styles.actions}>
-                      {(booking.payment_method !== "CASH" || booking.payment_status === "REJECTED") && <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => choosePayment(booking._id, "CASH")}><Text style={styles.detailsText}>Choose Cash</Text></TouchableOpacity>}
-                      {(booking.payment_method !== "ONLINE" || booking.payment_status === "REJECTED") && <TouchableOpacity disabled={paymentActionId === booking._id} style={styles.detailsButton} onPress={() => choosePayment(booking._id, "ONLINE")}><Text style={styles.detailsText}>Pay by DuitNow QR</Text></TouchableOpacity>}
-                    </View>}
-                  </View>}
+                  {booking.status === "countered" && booking.lastOfferBy === "driver" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(booking._id, "accept")}><Text style={styles.detailsText}>Accept Fare</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(booking._id, "decline")}><Text style={styles.cancelText}>Reject Offer</Text></TouchableOpacity><TextInput value={fareDrafts[booking._id] || ""} onChangeText={(value) => setFareDrafts((drafts) => ({ ...drafts, [booking._id]: value }))} keyboardType="decimal-pad" placeholder="Counter RM" style={styles.fareInput}/><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(booking._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity></View>}
+                  {booking.status === "APPROVED" && <Text style={styles.workflowHint}>Driver approved your seat · choose a payment method in Ride Details.</Text>}
+                  {booking.payment_status === "AWAITING_CONFIRMATION" && <Text style={styles.workflowHint}>Awaiting driver confirmation of your payment.</Text>}
+                  {booking.payment_status === "REJECTED" && <Text style={styles.paymentError}>Payment was not received. Reopen Ride Details to retry or choose cash.</Text>}
+                  {!!paymentError && paymentErrorBookingId === booking._id && <Text style={styles.paymentError}>{paymentError}</Text>}
+                  {booking.status === "IN_PROGRESS" && ride.liveLocation && Number.isFinite(ride.liveLocation.latitude) && Number.isFinite(ride.liveLocation.longitude) && Date.now() - new Date(ride.liveLocation.updatedAt || 0).getTime() < 120000 && <TouchableOpacity style={styles.inlineLink} onPress={() => Linking.openURL(`https://www.openstreetmap.org/?mlat=${ride.liveLocation!.latitude}&mlon=${ride.liveLocation!.longitude}#map=16/${ride.liveLocation!.latitude}/${ride.liveLocation!.longitude}`)}><Text style={styles.inlineLinkText}>View driver’s live location</Text></TouchableOpacity>}
+                  {booking.status === "COMPLETED" && (booking.review?.submittedAt ? <Text style={styles.workflowHint}>Thanks for reviewing your driver ({booking.review.rating}/5).</Text> : <View style={styles.reviewPanel}><Text style={styles.workflowHint}>How was your trip? Leave a driver review.</Text><View style={styles.ratingRow}>{[1, 2, 3, 4, 5].map((star) => <TouchableOpacity key={star} onPress={() => setReviewRatings((items) => ({ ...items, [booking._id]: star }))}><Text style={[styles.ratingStar, star <= (reviewRatings[booking._id] || 0) && styles.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View><TextInput value={reviewComments[booking._id] || ""} onChangeText={(value) => setReviewComments((items) => ({ ...items, [booking._id]: value }))} placeholder="Optional comment" style={styles.reviewInput} multiline/><TouchableOpacity disabled={paymentActionId === booking._id || !reviewRatings[booking._id]} style={[styles.detailsButton, !reviewRatings[booking._id] && styles.disabledButton]} onPress={() => submitReview(booking._id)}><Text style={styles.detailsText}>{paymentActionId === booking._id ? "Submitting…" : "Submit Review"}</Text></TouchableOpacity></View>)}
                   {booking.status === "CONFIRMED" && <Text style={styles.workflowHint}>Booking confirmed · {booking.payment_method === "CASH" ? "cash payment" : "DuitNow payment received"}</Text>}
                   {(booking.status === "requested" || booking.status === "countered") && !!ride.driverId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: ride.driverId!._id, rideId: ride._id } } as any)}><Text style={styles.inlineLinkText}>Message driver / negotiate fare</Text></TouchableOpacity>}
                   {isActive && booking.status !== "rejected" && <View style={styles.actions}>
                     <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/ride-details", params: { rideId: ride._id } })}>
-                      <Text style={styles.detailsText}>Ride Details</Text>
+                      <Text style={styles.detailsText}>{ride.tripStatus === "en_route" ? "Trip Details" : "Ride Details"}</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.cancelButton} disabled={cancellingRideId !== null} onPress={() => confirmCancel(ride._id)}>
+                    {(!ride.tripStatus || ride.tripStatus === "not_started") && <TouchableOpacity style={styles.cancelButton} disabled={cancellingRideId !== null} onPress={() => confirmCancel(ride._id)}>
                       {cancellingRideId === ride._id ? <ActivityIndicator color="#B42318" /> : <Text style={styles.cancelText}>Cancel Booking</Text>}
-                    </TouchableOpacity>
+                    </TouchableOpacity>}
                   </View>}
-                  {isActive && ride.tripStatus === "en_route" && <TripSafetyActions driverName={ride.driverId?.name} pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={booking.currentFare || ride.cost} />}
-                  {(booking.status === "in_progress" || (booking.status === "CONFIRMED" && ride.tripStatus === "en_route")) && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/active-trip", params: { rideId: ride._id, bookingId: booking._id, pickup: ride.pickup, destination: ride.destination } } as any)}><Text style={styles.detailsText}>Live trip · GPS</Text></TouchableOpacity>}
                   {cancelledByDriver && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
                   {["rejected", "expired"].includes(booking.status) && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
                 </View>
@@ -428,15 +427,18 @@ export default function ActivityScreen() {
                 <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? request.boardedAt ? "Boarded" : "Confirmed" : request.status === "approved_pending_payment" ? "Seat held · awaiting payment" : request.status === "in_progress" ? "On trip" : request.status === "completed" ? "Trip complete" : request.status === "no_show" ? "No-show" : "Pending"}</Text>
                 <Text style={styles.route}>{request.rideId?.pickup || "Pickup"} → {request.rideId?.destination || "Destination"}</Text>
                 <Text style={styles.detail}>{request.rideId?.departureDate} · {request.rideId?.departureTime} · RM {Number(request.currentFare || request.rideId?.cost || 0).toFixed(2)}</Text>
-                {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve · hold 15 min</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity></View>}
-                {(request.status === "requested" || (request.status === "countered" && request.lastOfferBy === "passenger")) && <View style={styles.offerControls}><TextInput value={counterDrafts[request._id] || ""} onChangeText={(value) => setCounterDrafts((drafts) => ({ ...drafts, [request._id]: value }))} placeholder="Counter fare (RM)" keyboardType="decimal-pad" style={styles.offerInput} /><TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(request._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity>{request.status === "countered" && <TouchableOpacity style={styles.detailsButton} onPress={() => respondToOffer(request._id, "accept")}><Text style={styles.detailsText}>Accept offer</Text></TouchableOpacity>}</View>}
-                {request.status === "CONFIRMED" && !request.boardedAt && <View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => updateBoarding(request._id, "boarded")}><Text style={styles.detailsText}>Mark boarded</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => updateBoarding(request._id, "no_show")}><Text style={styles.cancelText}>Mark no-show</Text></TouchableOpacity></View>}
-                {request.status === "in_progress" && <TouchableOpacity style={styles.detailsButton} onPress={() => request.rideId && router.push({ pathname: "/active-trip", params: { rideId: request.rideId._id, bookingId: request._id, pickup: request.rideId.pickup, destination: request.rideId.destination } } as any)}><Text style={styles.detailsText}>Live trip · GPS</Text></TouchableOpacity>}
-                {request.status === "approved_pending_payment" && request.holdExpiresAt && <Text style={styles.workflowHint}>Seat hold expires at {new Date(request.holdExpiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}.</Text>}
-                {request.status === "countered" && <Text style={styles.workflowHint}>Passenger sent a fare counteroffer. Continue negotiation in Messages.</Text>}
-                {request.payment_status === "AWAITING_CONFIRMATION" && request.payment_proof_url && <><Text style={styles.workflowHint}>Online payment proof submitted. Verify the transfer against your DuitNow account.</Text><Image source={{ uri: request.payment_proof_url }} style={styles.receiptPreview} resizeMode="contain" /><View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => verifyPayment(request._id, "confirm")}><Text style={styles.detailsText}>Confirm Received</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => verifyPayment(request._id, "reject")}><Text style={styles.cancelText}>Not Received</Text></TouchableOpacity></View></>}
-                {paymentError && paymentErrorBookingId === request._id && <Text style={styles.paymentError}>{paymentError}</Text>}
-                {!!request.passengerId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: request.passengerId!._id } } as any)}><Text style={styles.inlineLinkText}>Message passenger / negotiate fare</Text></TouchableOpacity>}
+                {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity><TextInput value={fareDrafts[request._id] || ""} onChangeText={(value) => setFareDrafts((drafts) => ({ ...drafts, [request._id]: value }))} keyboardType="decimal-pad" placeholder="Counter RM" style={styles.fareInput}/><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "counter")}><Text style={styles.detailsText}>Counter Fare</Text></TouchableOpacity></View>}
+                {request.status === "countered" && request.lastOfferBy === "passenger" && <View><Text style={styles.workflowHint}>Passenger counteroffer: RM {Number(request.currentFare || 0).toFixed(2)}</Text><View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Accept Offer</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject Offer</Text></TouchableOpacity><TextInput value={fareDrafts[request._id] || ""} onChangeText={(value) => setFareDrafts((drafts) => ({ ...drafts, [request._id]: value }))} keyboardType="decimal-pad" placeholder="Counter RM" style={styles.fareInput}/><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "counter")}><Text style={styles.detailsText}>Counter</Text></TouchableOpacity></View></View>}
+                {request.status === "countered" && request.lastOfferBy === "driver" && <Text style={styles.workflowHint}>Your fare offer is waiting for the passenger to respond.</Text>}
+                {["CONFIRMED", "booked"].includes(request.status) && request.attendance === "pending" && <View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => updateAttendance(request._id, "boarded")}><Text style={styles.detailsText}>Mark Boarded</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => updateAttendance(request._id, "no_show")}><Text style={styles.cancelText}>Mark No-Show</Text></TouchableOpacity></View>}
+                {request.attendance === "boarded" && <Text style={styles.workflowHint}>Passenger boarded.</Text>}
+                {request.attendance === "no_show" && <Text style={styles.paymentError}>Passenger marked as no-show.</Text>}
+                {request.payment_status === "AWAITING_CONFIRMATION" && !!request.payment_proof_url && <><Text style={styles.workflowHint}>Online payment proof submitted. Verify the transfer against your DuitNow account.</Text><Image source={{ uri: request.payment_proof_url }} style={styles.receiptPreview} resizeMode="contain" /><View style={styles.actions}><TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => verifyPayment(request._id, "confirm")}><Text style={styles.detailsText}>Confirm Received</Text></TouchableOpacity><TouchableOpacity disabled={paymentActionId === request._id} style={styles.cancelButton} onPress={() => verifyPayment(request._id, "reject")}><Text style={styles.cancelText}>Not Received</Text></TouchableOpacity></View></>}
+                {request.status === "COMPLETED" && request.payment_method === "CASH" && request.payment_status === "UNPAID" && <TouchableOpacity disabled={paymentActionId === request._id} style={styles.detailsButton} onPress={() => confirmCashCollection(request._id)}><Text style={styles.detailsText}>{paymentActionId === request._id ? "Saving…" : "Confirm Cash Collected"}</Text></TouchableOpacity>}
+                {request.status === "COMPLETED" && (request.passengerReview?.submittedAt ? <Text style={styles.workflowHint}>Passenger review submitted ({request.passengerReview.rating}/5).</Text> : <View style={styles.reviewPanel}><Text style={styles.workflowHint}>Review your passenger</Text><View style={styles.ratingRow}>{[1, 2, 3, 4, 5].map((star) => <TouchableOpacity key={star} onPress={() => setPassengerReviewRatings((items) => ({ ...items, [request._id]: star }))}><Text style={[styles.ratingStar, star <= (passengerReviewRatings[request._id] || 0) && styles.ratingStarSelected]}>★</Text></TouchableOpacity>)}</View><TextInput value={passengerReviewComments[request._id] || ""} onChangeText={(value) => setPassengerReviewComments((items) => ({ ...items, [request._id]: value }))} placeholder="Optional comment" style={styles.reviewInput} multiline/><TouchableOpacity disabled={paymentActionId === request._id || !passengerReviewRatings[request._id]} style={[styles.detailsButton, !passengerReviewRatings[request._id] && styles.disabledButton]} onPress={() => submitPassengerReview(request._id)}><Text style={styles.detailsText}>{paymentActionId === request._id ? "Submitting…" : "Submit Passenger Review"}</Text></TouchableOpacity></View>)}
+                {!!paymentError && paymentErrorBookingId === request._id && <Text style={styles.paymentError}>{paymentError}</Text>}
+                {!!request.passengerId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/user-profile", params: { userId: request.passengerId!._id, rideId: request.rideId?._id } } as any)}><Text style={styles.inlineLinkText}>View passenger profile</Text></TouchableOpacity>}
+                {!!request.passengerId?._id && <TouchableOpacity style={styles.inlineLink} onPress={() => router.push({ pathname: "/messages", params: { userId: request.passengerId!._id, rideId: request.rideId?._id } } as any)}><Text style={styles.inlineLinkText}>Message passenger / negotiate fare</Text></TouchableOpacity>}
               </View>
             ))}
 
@@ -454,16 +456,20 @@ export default function ActivityScreen() {
                     {ride.status === "cancelled" ? "Cancelled" : ride.status === "completed" ? "Completed" : ride.tripStatus === "en_route" ? "En route" : ride.tripStatus === "arrived" ? "Arrived" : "Upcoming"}
                   </Text>
                 </View>
+                {tripActionError ? <Text style={styles.paymentError}>{tripActionError}</Text> : null}
+                {ride.status === "approved" && ride.tripStatus !== "completed" && <TouchableOpacity disabled={tripActionId === ride._id} style={styles.detailsButton} onPress={() => updateTripStatus(ride._id, ride.tripStatus === "en_route" ? "arrived" : ride.tripStatus === "arrived" ? "completed" : "en_route")}>
+                  {tripActionId === ride._id ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.detailsText}>{ride.tripStatus === "en_route" ? "Mark Arrived" : ride.tripStatus === "arrived" ? "Complete Trip" : "Start Trip"}</Text>}
+                </TouchableOpacity>}
                 <Text style={styles.route}>{ride.pickup} <Text style={styles.arrow}>→</Text> {ride.destination}</Text>
                 <Text style={styles.detail}>{displayDepartureDate(ride)} · {displayDepartureTime(ride)}</Text>
                 <View style={styles.infoRow}>
                   <Text style={styles.detail}>{ride.seats} seats available</Text>
                   <Text style={styles.cost}>RM {Number(ride.cost).toFixed(2)} / person</Text>
                 </View>
-                {ride.status === "approved" && <TouchableOpacity style={[styles.cancelButton, styles.cancelPublishedButton]} disabled={cancellingRideId !== null} onPress={() => confirmCancelPublishedRide(ride._id)}>
+                {ride.status === "approved" && (!ride.tripStatus || ride.tripStatus === "not_started") && <TouchableOpacity style={[styles.cancelButton, styles.cancelPublishedButton]} disabled={cancellingRideId !== null} onPress={() => confirmCancelPublishedRide(ride._id)}>
                   {cancellingRideId === ride._id ? <ActivityIndicator color="#B42318" /> : <Text style={styles.cancelText}>Cancel Published Ride</Text>}
                 </TouchableOpacity>}
-                {ride.status === "approved" && ride.tripStatus === "en_route" && <TripSafetyActions pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={ride.cost} />}
+                {ride.status === "approved" && ride.tripStatus === "en_route" && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push({ pathname: "/ride-details", params: { rideId: ride._id } })}><Text style={styles.detailsText}>Trip Details · Live map & Safety</Text></TouchableOpacity>}
               </View>
             ))}
           </>
@@ -514,6 +520,12 @@ const styles = StyleSheet.create({
   paymentPanel: { marginTop: 12, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#F1E2D3", backgroundColor: "#FFF8F0" },
   paymentTitle: { color: "#514234", fontSize: 12, fontWeight: "700" },
   paymentError: { marginTop: 8, color: "#A8322A", fontSize: 11, lineHeight: 16 },
+  fareInput: { minWidth: 92, height: 40, paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: "#E5D9CC", backgroundColor: "#FFFFFF", color: "#333333", fontSize: 12 },
+  reviewPanel: { marginTop: 10, padding: 12, gap: 8, borderRadius: 10, backgroundColor: "#FFF8F0", borderWidth: 1, borderColor: "#F1E2D3" },
+  ratingRow: { flexDirection: "row", gap: 8 },
+  ratingStar: { fontSize: 28, color: "#D8CEC4" },
+  ratingStarSelected: { color: "#F28A24" },
+  reviewInput: { minHeight: 60, padding: 10, borderWidth: 1, borderColor: "#E5D9CC", borderRadius: 8, backgroundColor: "#FFFFFF", color: "#333333", textAlignVertical: "top" },
   qrImage: { width: 220, height: 220, maxWidth: "100%", alignSelf: "center", marginTop: 12, backgroundColor: "#FFFFFF", borderRadius: 10 },
   receiptPreview: { width: "100%", height: 220, marginTop: 10, backgroundColor: "#FFFFFF", borderRadius: 10 },
   disabledButton: { opacity: 0.5 },
