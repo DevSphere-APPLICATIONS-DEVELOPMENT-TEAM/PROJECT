@@ -19,9 +19,9 @@ import ActiveTripRouteMap from "../components/ActiveTripRouteMap";
 import TripSafetyActions from "../components/TripSafetyActions";
 import BackButton from "../components/BackButton";
 import VisualSeatPicker, {
-  SEAT_LABELS,
   SeatId,
 } from "../components/VisualSeatPicker";
+import { clampSeatCount, getSeatLabel } from "../constants/seats";
 import { formatCountdown, useSeatSocket } from "../hooks/useSeatSocket";
 import {
   displayDepartureDate,
@@ -38,6 +38,7 @@ type RideDetails = {
   tripStatus?: string;
   liveLocation?: { latitude: number; longitude: number; updatedAt?: string | null } | null;
   seats: number;
+  totalSeats?: number | null;
   cost: number;
   driverId: {
     _id?: string;
@@ -87,13 +88,7 @@ export default function RideDetailsScreen() {
     actionLoading,
     seatError,
     clearSeatError,
-    myHeldSeat,
-    myBookedSeat,
-    countdownSeconds,
     getSeatRemainingSeconds,
-    holdSeat,
-    releaseSeat,
-    confirmSeat,
   } = useSeatSocket({
     rideId: ride?._id,
     currentUserId,
@@ -134,16 +129,6 @@ export default function RideDetailsScreen() {
   const driverManagedSeats = useMemo(
     () => activeSeats.filter((seat) => seat.status === "held" || seat.status === "booked"),
     [activeSeats]
-  );
-
-  const otherOccupiedSeats = useMemo(
-    () =>
-      activeSeats.filter((seat) => {
-        if (seat.status !== "held" && seat.status !== "booked") return false;
-        if (!currentUserId || !seat.userId) return true;
-        return String(seat.userId) !== String(currentUserId);
-      }),
-    [activeSeats, currentUserId]
   );
 
   useEffect(() => {
@@ -624,7 +609,7 @@ export default function RideDetailsScreen() {
 
           {!(approvedForPayment && !isOwnRide) && <>
           <VisualSeatPicker
-            maxSeats={ride.seats}
+            maxSeats={clampSeatCount(ride.totalSeats ?? ride.seats)}
             enabledSeatIds={enabledSeatIds}
             seatStatuses={seatStatuses}
             seatCaptions={seatCaptions}
@@ -651,107 +636,8 @@ export default function RideDetailsScreen() {
           ) : null}
 
           {!isOwnRide ? (
-            <View style={[styles.seatActionsPanel, styles.passengerLegacySeatActions]}>
-              {myHeldSeat ? (
-                <View style={styles.myHoldCard}>
-                  <View style={styles.myHoldHeader}>
-                    <Text style={styles.myHoldTitle}>
-                      Held: {SEAT_LABELS[myHeldSeat.seatId]} — Pending Payment
-                    </Text>
-                    <View style={styles.countdownPill}>
-                      <Text style={styles.countdownText}>
-                        {formatCountdown(countdownSeconds)}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={styles.myHoldSubtext}>
-                    Confirm your seat before the 5-minute hold expires.
-                  </Text>
-                  <View style={styles.holdButtonRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.confirmSeatButton,
-                        actionLoading && styles.buttonDisabled,
-                      ]}
-                      disabled={actionLoading}
-                      onPress={async () => {
-                        const res = await confirmSeat(myHeldSeat.seatId);
-                        if (res.ok) setSelectedSeat(null);
-                      }}
-                    >
-                      {actionLoading ? (
-                        <ActivityIndicator color="#FFFFFF" size="small" />
-                      ) : (
-                        <Text style={styles.confirmSeatText}>Confirm Seat</Text>
-                      )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={[
-                        styles.releaseSeatButton,
-                        actionLoading && styles.buttonDisabled,
-                      ]}
-                      disabled={actionLoading}
-                      onPress={() => releaseSeat(myHeldSeat.seatId)}
-                    >
-                      <Text style={styles.releaseSeatText}>Release Hold</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : selectedSeat ? (
-                <TouchableOpacity
-                  style={[
-                    styles.holdSeatButton,
-                    actionLoading && styles.buttonDisabled,
-                  ]}
-                  disabled={actionLoading}
-                  onPress={async () => {
-                    const res = await holdSeat(selectedSeat);
-                    if (res.ok) {
-                      setSelectedSeat(null);
-                    }
-                  }}
-                >
-                  {actionLoading ? (
-                    <ActivityIndicator color="#FFFFFF" size="small" />
-                  ) : (
-                    <Text style={styles.holdSeatButtonText}>
-                      Hold {SEAT_LABELS[selectedSeat]} (5 min)
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              ) : null}
-
-              {myBookedSeat ? (
-                <View style={styles.myBookedCard}>
-                  <Text style={styles.myBookedText}>
-                    Confirmed Seat: {SEAT_LABELS[myBookedSeat.seatId]} (Booked)
-                  </Text>
-                </View>
-              ) : null}
-
-              {otherOccupiedSeats.length > 0 ? (
-                <View style={styles.occupiedList}>
-                  {otherOccupiedSeats.map((seat) => (
-                    <View key={seat.seatId} style={styles.occupiedRow}>
-                      <Text style={styles.occupiedSeatName}>
-                        {SEAT_LABELS[seat.seatId]}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.occupiedStatus,
-                          seat.status === "booked"
-                            ? styles.occupiedBooked
-                            : styles.occupiedHeld,
-                        ]}
-                      >
-                        {seat.status === "booked"
-                          ? "Booked"
-                          : "Held — Pending Payment"}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
+            <View style={styles.seatActionsPanel}>
+              <Text style={styles.driverEmptyText}>Select your seat above, then send a booking request. The driver will approve it and hold the seat while you complete payment.</Text>
             </View>
           ) : (
             <View style={styles.seatActionsPanel}>
@@ -767,7 +653,7 @@ export default function RideDetailsScreen() {
                   <View key={seat.seatId} style={styles.driverSeatRow}>
                     <View style={styles.driverSeatInfo}>
                       <Text style={styles.driverSeatName}>
-                        {SEAT_LABELS[seat.seatId]}
+                        {getSeatLabel(seat.seatId)}
                       </Text>
                       <Text
                         style={[
@@ -784,32 +670,6 @@ export default function RideDetailsScreen() {
                             )}`}
                       </Text>
                     </View>
-                    {seat.status === "held" ? (
-                      <View style={styles.driverSeatActions}>
-                        <TouchableOpacity
-                          style={[
-                            styles.driverConfirmBtn,
-                            actionLoading && styles.buttonDisabled,
-                          ]}
-                          disabled={actionLoading}
-                          onPress={() => confirmSeat(seat.seatId)}
-                        >
-                          <Text style={styles.driverConfirmText}>
-                            Confirm Payment
-                          </Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          style={[
-                            styles.driverReleaseBtn,
-                            actionLoading && styles.buttonDisabled,
-                          ]}
-                          disabled={actionLoading}
-                          onPress={() => releaseSeat(seat.seatId)}
-                        >
-                          <Text style={styles.driverReleaseText}>Release</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ) : null}
                   </View>
                 ))
               )}

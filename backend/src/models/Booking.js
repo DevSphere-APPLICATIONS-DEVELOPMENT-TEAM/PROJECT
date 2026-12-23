@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { SEAT_IDS } = require('../config/seatConfig');
 
 const bookingSchema = new mongoose.Schema(
   {
@@ -14,12 +15,12 @@ const bookingSchema = new mongoose.Schema(
     },
     seatId: {
       type: String,
-      enum: ['front_left', 'rear_left', 'rear_middle', 'rear_right'],
+      enum: SEAT_IDS,
       default: null,
     },
     status: {
       type: String,
-      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver', 'NO_SHOW'],
+      enum: ['requested', 'countered', 'APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'booked', 'approved_pending_payment', 'rejected', 'REJECTED', 'cancelled', 'cancelled_by_driver', 'NO_SHOW', 'expired', 'payment_failed', 'no_show', 'in_progress', 'completed'],
       default: 'requested',
     },
     originalFare: { type: Number, required: true },
@@ -39,6 +40,8 @@ const bookingSchema = new mongoose.Schema(
       comment: { type: String, maxlength: 1000, default: '' },
       submittedAt: { type: Date, default: null },
     },
+    holdExpiresAt: { type: Date, default: null },
+    boardedAt: { type: Date, default: null },
     lastOfferBy: { type: String, enum: ['passenger', 'driver'], default: 'passenger' },
     offerHistory: [{
       offeredBy: { type: String, enum: ['passenger', 'driver'], required: true },
@@ -50,8 +53,18 @@ const bookingSchema = new mongoose.Schema(
       default: null,
     },
   },
-  { timestamps: true }
+  { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
+
+bookingSchema.virtual('workflowState').get(function workflowState() {
+  const map = {
+    requested: 'REQUESTED', countered: 'NEGOTIATING', rejected: 'REJECTED', REJECTED: 'REJECTED',
+    approved_pending_payment: 'APPROVED_PENDING_PAYMENT', expired: 'EXPIRED', payment_failed: 'PAYMENT_FAILED',
+    cancelled: 'CANCELLED', cancelled_by_driver: 'CANCELLED', no_show: 'NO_SHOW', in_progress: 'IN_PROGRESS', completed: 'COMPLETED',
+    CONFIRMED: 'CONFIRMED', APPROVED: 'APPROVED_PENDING_PAYMENT', booked: 'CONFIRMED',
+  };
+  return map[this.status] || String(this.status || 'requested').toUpperCase();
+});
 
 bookingSchema.index({ rideId: 1, passengerId: 1 }, { unique: true });
 

@@ -41,14 +41,15 @@ type Booking = {
   seatId?: string | null;
   currentFare?: number;
   payment_method?: "CASH" | "ONLINE" | null;
-  lastOfferBy?: "driver" | "passenger";
   payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED";
   payment_proof_url?: string | null;
   review?: { rating?: number | null; comment?: string; submittedAt?: string | null };
   driverQrUrl?: string;
+  holdExpiresAt?: string | null;
+  lastOfferBy?: "driver" | "passenger";
   rideId: BookedRide | null;
 };
-type IncomingBooking = { _id: string; status: string; seatId?: string; attendance?: "pending" | "boarded" | "no_show"; currentFare: number; lastOfferBy?: "driver" | "passenger"; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerReview?: { rating?: number | null; comment?: string; submittedAt?: string | null }; passengerId?: { _id: string; name?: string }; rideId?: { _id?: string; pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
+type IncomingBooking = { _id: string; status: string; seatId?: string; attendance?: "pending" | "boarded" | "no_show"; boardedAt?: string | null; currentFare: number; lastOfferBy?: "driver" | "passenger"; payment_method?: "CASH" | "ONLINE" | null; payment_status?: "UNPAID" | "AWAITING_CONFIRMATION" | "PAID" | "REJECTED"; payment_proof_url?: string | null; passengerReview?: { rating?: number | null; comment?: string; submittedAt?: string | null }; passengerId?: { _id: string; name?: string }; rideId?: { _id?: string; pickup: string; destination: string; departureDate: string; departureTime: string; cost: number } };
 
 type PublishedRide = {
   _id: string;
@@ -412,6 +413,7 @@ export default function ActivityScreen() {
                     </TouchableOpacity>}
                   </View>}
                   {cancelledByDriver && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
+                  {["rejected", "expired"].includes(booking.status) && <TouchableOpacity style={styles.detailsButton} onPress={() => router.push("/search-rides" as any)}><Text style={styles.detailsText}>Find another ride</Text></TouchableOpacity>}
                 </View>
               );
             })}
@@ -422,7 +424,7 @@ export default function ActivityScreen() {
             </View>
             {incomingBookings.length === 0 ? <View style={styles.emptySection}><Text style={styles.stateText}>No passenger requests or bookings yet.</Text></View> : incomingBookings.map((request) => (
               <View key={request._id} style={styles.bookingCard}>
-                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? "Confirmed" : request.status === "APPROVED" ? "Approved" : "Pending"}</Text>
+                <Text style={styles.cardTitle}>{request.passengerId?.name || "Passenger"} · {request.seatId?.replaceAll("_", " ") || "Seat requested"} · {request.status === "CONFIRMED" || request.status === "booked" ? request.boardedAt ? "Boarded" : "Confirmed" : request.status === "approved_pending_payment" ? "Seat held · awaiting payment" : request.status === "in_progress" ? "On trip" : request.status === "completed" ? "Trip complete" : request.status === "no_show" ? "No-show" : "Pending"}</Text>
                 <Text style={styles.route}>{request.rideId?.pickup || "Pickup"} → {request.rideId?.destination || "Destination"}</Text>
                 <Text style={styles.detail}>{request.rideId?.departureDate} · {request.rideId?.departureTime} · RM {Number(request.currentFare || request.rideId?.cost || 0).toFixed(2)}</Text>
                 {request.status === "requested" && <View style={styles.actions}><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "accept")}><Text style={styles.detailsText}>Approve</Text></TouchableOpacity><TouchableOpacity style={styles.cancelButton} onPress={() => respondToRequest(request._id, "decline")}><Text style={styles.cancelText}>Reject</Text></TouchableOpacity><TextInput value={fareDrafts[request._id] || ""} onChangeText={(value) => setFareDrafts((drafts) => ({ ...drafts, [request._id]: value }))} keyboardType="decimal-pad" placeholder="Counter RM" style={styles.fareInput}/><TouchableOpacity style={styles.detailsButton} onPress={() => respondToRequest(request._id, "counter")}><Text style={styles.detailsText}>Counter Fare</Text></TouchableOpacity></View>}
@@ -530,6 +532,8 @@ const styles = StyleSheet.create({
   infoRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginTop: 5 },
   cost: { fontSize: 13, fontWeight: "bold", color: "#F28A24" },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 9, marginTop: 15 },
+  offerControls: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginTop: 10 },
+  offerInput: { minWidth: 135, flexGrow: 1, height: 40, borderWidth: 1, borderColor: "#E9DED3", borderRadius: 9, paddingHorizontal: 10, backgroundColor: "#FFFFFF", color: "#333", fontSize: 12 },
   detailsButton: { flex: 1, minWidth: 128, minHeight: 44, justifyContent: "center", borderWidth: 1, borderColor: "#F28A24", borderRadius: 9, paddingVertical: 10, alignItems: "center" },
   detailsText: { color: "#B45E14", fontSize: 11, fontWeight: "bold" },
   cancelButton: { flex: 1, minWidth: 128, minHeight: 44, borderWidth: 1, borderColor: "#F4B4AE", backgroundColor: "#FFF5F4", borderRadius: 9, paddingVertical: 10, alignItems: "center", justifyContent: "center" },

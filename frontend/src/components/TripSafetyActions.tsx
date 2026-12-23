@@ -367,6 +367,8 @@ export default function TripSafetyActions({
           <Pressable
             style={styles.modalBackdrop}
             onPress={() => setManualCopyVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss copy trip details modal"
           />
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Copy Trip Details</Text>
@@ -389,6 +391,7 @@ export default function TripSafetyActions({
                 style={styles.whatsappModalButton}
                 onPress={handleOpenWhatsApp}
                 accessibilityRole="button"
+                accessibilityLabel="Share trip summary via WhatsApp"
               >
                 <Text style={styles.whatsappModalButtonText}>
                   Share via WhatsApp
@@ -399,6 +402,7 @@ export default function TripSafetyActions({
                 style={styles.closeModalButton}
                 onPress={() => setManualCopyVisible(false)}
                 accessibilityRole="button"
+                accessibilityLabel="Close copy trip details modal"
               >
                 <Text style={styles.closeModalButtonText}>Close</Text>
               </TouchableOpacity>
@@ -418,6 +422,8 @@ export default function TripSafetyActions({
           <Pressable
             style={styles.modalBackdrop}
             onPress={() => setSafetyModalVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss safety contacts modal"
           />
           <View style={styles.modalCard}>
             <View style={styles.modalHeaderRow}>
@@ -511,6 +517,7 @@ export default function TripSafetyActions({
                         style={styles.emailRow}
                         onPress={() => handleEmailContact(contact.email!)}
                         accessibilityRole="link"
+                        accessibilityLabel={`Email ${contact.label}`}
                       >
                         <Text style={styles.emailLabel}>Email: </Text>
                         <Text style={styles.emailLink}>{contact.email}</Text>
@@ -539,6 +546,7 @@ export default function TripSafetyActions({
               style={styles.closeModalButton}
               onPress={() => setSafetyModalVisible(false)}
               accessibilityRole="button"
+              accessibilityLabel="Close safety and emergency contacts modal"
             >
               <Text style={styles.closeModalButtonText}>Close</Text>
             </TouchableOpacity>

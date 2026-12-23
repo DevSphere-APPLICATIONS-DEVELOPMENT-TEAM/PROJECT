@@ -1,30 +1,59 @@
 const mongoose = require('mongoose');
 const Ride = require('../models/Ride');
+const Booking = require('../models/Booking');
 const { emitSeatUpdated } = require('../socket/socketBus');
 
-const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
+const {
+  SEAT_IDS,
+  DEFAULT_SEAT_ORDER,
+  MIN_PASSENGER_SEATS,
+  MAX_PASSENGER_SEATS,
+  SEAT_CAPACITY_ERROR,
+  parseSeatCapacity,
+  clampSeatCount,
+} = require('../config/seatConfig');
 
-// Must match VisualSeatPicker.tsx DEFAULT_SEAT_ORDER
-const DEFAULT_SEAT_ORDER = ['front_left', 'rear_left', 'rear_right', 'rear_middle'];
-
-const SEAT_HOLD_DURATION_MS = 5 * 60 * 1000;
+const SEAT_HOLD_DURATION_MS = 15 * 60 * 1000;
 
 const isValidSeatId = (seatId) => SEAT_IDS.includes(seatId);
+
+/**
+ * Passenger capacity (0..11) used to build the seat layout.
+ * Prefers the fixed `totalSeats`; legacy rides fall back to clamped `seats`.
+ */
+const resolveSeatCapacity = (ride) => {
+  const total = clampSeatCount(ride?.totalSeats);
+  if (total >= MIN_PASSENGER_SEATS) return total;
+  return clampSeatCount(ride?.seats);
+};
+
+const isActiveLock = (lock, now = new Date()) => {
+  if (!lock || !isValidSeatId(lock.seatId)) return false;
+  if (lock.status === 'booked') return true;
+  if (lock.status !== 'held') return false;
+  return !lock.holdExpiresAt || new Date(lock.holdExpiresAt).getTime() > now.getTime();
+};
+
+const getActiveLockSeatIds = (ride, now = new Date()) =>
+  Array.isArray(ride?.seatLocks)
+    ? Array.from(new Set(ride.seatLocks.filter((lock) => isActiveLock(lock, now)).map((lock) => lock.seatId)))
+    : [];
 
 const resolveEnabledSeatIds = (ride) => {
   if (Array.isArray(ride?.enabledSeatIds) && ride.enabledSeatIds.length > 0) {
     const valid = ride.enabledSeatIds.filter((id) => isValidSeatId(id));
     if (valid.length > 0) {
-      return Array.from(new Set(valid));
+      return Array.from(new Set(valid)).slice(0, MAX_PASSENGER_SEATS);
     }
   }
-  const parsed = Number.isFinite(Number(ride?.seats)) ? Math.floor(Number(ride.seats)) : 0;
-  const clamped = Math.max(0, Math.min(4, parsed));
-  return DEFAULT_SEAT_ORDER.slice(0, clamped);
+  return DEFAULT_SEAT_ORDER.slice(0, resolveSeatCapacity(ride));
 };
 
 const buildSeatSnapshot = (ride, now = new Date()) => {
-  const enabledSeatIds = resolveEnabledSeatIds(ride);
+  // Seats with an active hold/booking always stay visible so locks are never hidden
+  const enabledSeatIds = Array.from(
+    new Set([...resolveEnabledSeatIds(ride), ...getActiveLockSeatIds(ride, now)])
+  );
   const enabledSet = new Set(enabledSeatIds);
   const lockMap = new Map();
 
@@ -70,7 +99,7 @@ const buildSeatSnapshot = (ride, now = new Date()) => {
   }
 
   return {
-    rideId: String(ride._id),
+    rideId: String(ride?._id ?? ''),
     enabledSeatIds,
     seats,
     seatStatuses,
@@ -85,7 +114,9 @@ const buildSeatSnapshot = (ride, now = new Date()) => {
  */
 const ensureSeatLocksSeeded = async (rideId, existingLocks = []) => {
   const existingSet = new Set(
-    Array.isArray(existingLocks) ? existingLocks.map((l) => l.seatId) : []
+    Array.isArray(existingLocks)
+      ? existingLocks.filter((l) => l && isValidSeatId(l.seatId)).map((l) => l.seatId)
+      : []
   );
 
   for (const seatId of SEAT_IDS) {
@@ -113,6 +144,12 @@ const ensureSeatLocksSeeded = async (rideId, existingLocks = []) => {
  * if at least one hold expired.
  */
 const expireRideHolds = async (rideId, now = new Date()) => {
+  const before = await Ride.findById(rideId, { seatLocks: 1 }).lean();
+  const expiredBookingIds = (before?.seatLocks || [])
+    .filter((lock) => lock.status === 'held' && lock.holdExpiresAt && new Date(lock.holdExpiresAt) <= now && lock.bookingId)
+    .map((lock) => lock.bookingId);
+  const expiredSeatCount = (before?.seatLocks || [])
+    .filter((lock) => lock.status === 'held' && lock.holdExpiresAt && new Date(lock.holdExpiresAt) <= now).length;
   const result = await Ride.updateOne(
     {
       _id: rideId,
@@ -142,6 +179,13 @@ const expireRideHolds = async (rideId, now = new Date()) => {
   );
 
   if (result.modifiedCount > 0) {
+    if (expiredBookingIds.length) {
+      await Booking.updateMany(
+        { _id: { $in: expiredBookingIds }, status: { $in: ['approved_pending_payment', 'payment_failed'] } },
+        { $set: { status: 'expired' } }
+      );
+    }
+    if (expiredSeatCount) await Ride.updateOne({ _id: rideId }, { $inc: { seats: expiredSeatCount } });
     const freshRide = await Ride.findById(rideId).lean();
     if (freshRide) {
       const snapshot = buildSeatSnapshot(freshRide, now);
@@ -238,13 +282,53 @@ const releaseLocksForCancellation = async ({ rideId, userId = null, bookingId = 
   return null;
 };
 
+/**
+ * Validates a driver's request to change a ride's passenger capacity.
+ * Rejects invalid values (400) and any capacity that would orphan an active
+ * held/booked seat (409). Ready for a future edit-ride endpoint.
+ */
+const validateSeatCapacityChange = (ride, newSeats, now = new Date()) => {
+  const capacity = parseSeatCapacity(newSeats);
+  if (capacity === null) {
+    return { ok: false, status: 400, message: SEAT_CAPACITY_ERROR };
+  }
+
+  const activeSeatIds = getActiveLockSeatIds(ride, now);
+  if (capacity < activeSeatIds.length) {
+    return {
+      ok: false,
+      status: 409,
+      message: `Seats cannot be reduced below the ${activeSeatIds.length} seat(s) already held or booked on this ride.`,
+    };
+  }
+
+  const nextEnabled = new Set(DEFAULT_SEAT_ORDER.slice(0, capacity));
+  const orphaned = activeSeatIds.filter((seatId) => !nextEnabled.has(seatId));
+  if (orphaned.length > 0) {
+    return {
+      ok: false,
+      status: 409,
+      message: 'Seats cannot be reduced because a passenger already holds or booked a seat that would be removed.',
+    };
+  }
+
+  return { ok: true, totalSeats: capacity, seats: capacity - activeSeatIds.length };
+};
+
 module.exports = {
   SEAT_IDS,
   DEFAULT_SEAT_ORDER,
+  MIN_PASSENGER_SEATS,
+  MAX_PASSENGER_SEATS,
+  SEAT_CAPACITY_ERROR,
   SEAT_HOLD_DURATION_MS,
   isValidSeatId,
+  parseSeatCapacity,
+  clampSeatCount,
+  resolveSeatCapacity,
   resolveEnabledSeatIds,
   buildSeatSnapshot,
+  validateSeatCapacityChange,
   ensureSeatLocksSeeded,
   expireRideHolds,
   sweepExpiredSeatHolds,

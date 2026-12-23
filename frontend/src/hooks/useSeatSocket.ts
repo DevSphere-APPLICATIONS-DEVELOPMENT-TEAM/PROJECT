@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { io, Socket } from "socket.io-client";
 import { API_URL, SOCKET_URL } from "../constants/api";
-import type { SeatId, SeatStatus } from "../components/VisualSeatPicker";
+import type { SeatStatus } from "../components/VisualSeatPicker";
+import { ALL_SEAT_IDS, type SeatId } from "../constants/seats";
 
 export type SeatLockState = "available" | "held" | "booked";
 
@@ -24,13 +25,6 @@ export type SeatSnapshotPayload = {
   message?: string;
 };
 
-const ALL_SEAT_IDS: SeatId[] = [
-  "front_left",
-  "rear_left",
-  "rear_middle",
-  "rear_right",
-];
-
 export const formatCountdown = (totalSeconds: number): string => {
   const safe = Math.max(0, Math.floor(totalSeconds));
   const mins = Math.floor(safe / 60);
@@ -44,11 +38,16 @@ type UseSeatSocketOptions = {
   enabled?: boolean;
 };
 
+/**
+ * Manages real-time Socket.IO seat locks, local hold countdowns, and seat actions for a ride.
+ */
 export function useSeatSocket({
-  rideId,
+  rideId: rawRideId,
   currentUserId,
   enabled = true,
 }: UseSeatSocketOptions) {
+  // Normalize rideId to prevent empty or whitespace-only room joins
+  const rideId = rawRideId?.trim();
   const [seats, setSeats] = useState<Partial<Record<SeatId, SeatLockInfo>>>({});
   const [rawSeatStatuses, setRawSeatStatuses] = useState<
     Partial<Record<SeatId, SeatStatus>>
@@ -67,7 +66,8 @@ export function useSeatSocket({
   const expiredRefreshTriggeredRef = useRef<string | null>(null);
 
   const applySnapshot = useCallback((payload: SeatSnapshotPayload) => {
-    if (!payload || (rideId && payload.rideId && payload.rideId !== rideId)) {
+    if (!payload || typeof payload !== "object") return;
+    if (rideId && payload.rideId && payload.rideId !== rideId) {
       return;
     }
 

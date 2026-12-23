@@ -1,29 +1,21 @@
 import React, { useMemo } from "react";
 import { StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from "react-native";
+import {
+  ALL_SEAT_IDS,
+  DEFAULT_SEAT_ORDER,
+  SEAT_LABELS,
+  clampSeatCount,
+  isSeatId,
+  type SeatId,
+} from "../constants/seats";
 
-export type SeatId = "front_left" | "rear_left" | "rear_middle" | "rear_right";
+export type { SeatId } from "../constants/seats";
+export { SEAT_LABELS, DEFAULT_SEAT_ORDER, getSeatLabel } from "../constants/seats";
 
 export type SeatStatus = "available" | "held" | "booked" | "unavailable";
 
-export const SEAT_LABELS: Record<SeatId, string> = {
-  front_left: "Front Left",
-  rear_left: "Rear Left",
-  rear_middle: "Rear Middle",
-  rear_right: "Rear Right",
-};
-
-/**
- * Default priority order used when only `maxSeats` (0-4) is supplied.
- * When `publish-ride.tsx` is later extended to let drivers pick exact open
- * seats (for example leaving `rear_middle` empty), pass `enabledSeatIds`
- * directly to override this default order.
- */
-export const DEFAULT_SEAT_ORDER: SeatId[] = [
-  "front_left",
-  "rear_left",
-  "rear_right",
-  "rear_middle",
-];
+const THIRD_ROW: SeatId[] = ["third_left", "third_middle", "third_right"];
+const FOURTH_ROW: SeatId[] = ["fourth_left", "fourth_middle", "fourth_right"];
 
 type VisualSeatPickerProps = {
   maxSeats?: number;
@@ -54,21 +46,18 @@ export default function VisualSeatPicker({
   disabled = false,
   disabledMessage,
 }: VisualSeatPickerProps) {
-  const clampedMaxSeats = useMemo(() => {
-    const parsed = Number.isFinite(maxSeats) ? Math.floor(maxSeats) : 4;
-    return Math.max(0, Math.min(4, parsed));
-  }, [maxSeats]);
+  const clampedMaxSeats = useMemo(() => clampSeatCount(maxSeats), [maxSeats]);
 
   const enabledSet = useMemo(() => {
     if (enabledSeatIds) {
-      return new Set<SeatId>(enabledSeatIds);
+      return new Set<SeatId>(enabledSeatIds.filter(isSeatId));
     }
     return new Set<SeatId>(DEFAULT_SEAT_ORDER.slice(0, clampedMaxSeats));
   }, [enabledSeatIds, clampedMaxSeats]);
 
   const effectiveStatuses = useMemo(() => {
     const result = {} as Record<SeatId, SeatStatus>;
-    for (const seatId of DEFAULT_SEAT_ORDER) {
+    for (const seatId of ALL_SEAT_IDS) {
       result[seatId] = enabledSet.has(seatId)
         ? seatStatuses?.[seatId] ?? "available"
         : "unavailable";
@@ -76,8 +65,24 @@ export default function VisualSeatPicker({
     return result;
   }, [enabledSet, seatStatuses]);
 
+  // Rows grow with capacity; any row holding an active lock is always shown.
+  const layout = useMemo(() => {
+    const visible = new Set<SeatId>(enabledSet);
+    for (const seatId of ALL_SEAT_IDS) {
+      const status = seatStatuses?.[seatId];
+      if (status === "held" || status === "booked") visible.add(seatId);
+    }
+    const showFourthRow = FOURTH_ROW.some((id) => visible.has(id));
+    const showThirdRow = showFourthRow || THIRD_ROW.some((id) => visible.has(id));
+    return {
+      showFrontMiddle: visible.has("front_middle"),
+      showThirdRow,
+      showFourthRow,
+    };
+  }, [enabledSet, seatStatuses]);
+
   const hasAnyAvailableSeat = useMemo(
-    () => DEFAULT_SEAT_ORDER.some((seatId) => effectiveStatuses[seatId] === "available"),
+    () => ALL_SEAT_IDS.some((seatId) => effectiveStatuses[seatId] === "available"),
     [effectiveStatuses]
   );
 
@@ -169,6 +174,22 @@ export default function VisualSeatPicker({
     );
   };
 
+  const renderBenchRow = (caption: string, seatIds: SeatId[]) => (
+    <React.Fragment key={caption}>
+      <View style={styles.cabinDivider} />
+      <View style={styles.rowHeader}>
+        <Text style={styles.rowCaption}>{caption}</Text>
+      </View>
+      <View style={styles.rearRow}>
+        {seatIds.map((seatId) => (
+          <View key={seatId} style={styles.rearSlot}>
+            {renderPassengerSeat(seatId, true)}
+          </View>
+        ))}
+      </View>
+    </React.Fragment>
+  );
+
   return (
     <View style={styles.wrapper}>
       <Text style={styles.subtitle}>
@@ -185,17 +206,20 @@ export default function VisualSeatPicker({
 
         <View style={styles.windshield} />
 
-        {/* Front Row: Front Left (passenger) | Driver (RHD) */}
+        {/* Front Row: Front Left | (Front Middle on 11-seat rides) | Driver (RHD) */}
         <View style={styles.rowHeader}>
           <Text style={styles.rowCaption}>Front Row</Text>
         </View>
-        <View style={styles.frontRow}>
-          <View style={styles.frontSlot}>{renderPassengerSeat("front_left")}</View>
+        <View style={[styles.frontRow, layout.showFrontMiddle && styles.frontRowWide]}>
+          <View style={styles.frontSlot}>{renderPassengerSeat("front_left", layout.showFrontMiddle)}</View>
+          {layout.showFrontMiddle ? (
+            <View style={styles.frontSlot}>{renderPassengerSeat("front_middle", true)}</View>
+          ) : null}
           <View style={styles.frontSlot}>
             <View
               accessible
               accessibilityLabel="Driver seat, non-selectable"
-              style={[styles.seatBase, styles.driverSeat]}
+              style={[styles.seatBase, layout.showFrontMiddle && styles.seatCompact, styles.driverSeat]}
             >
               <View style={[styles.headrest, styles.headrestDriver]} />
               <View style={styles.driverBadge}>
@@ -218,6 +242,9 @@ export default function VisualSeatPicker({
           <View style={styles.rearSlot}>{renderPassengerSeat("rear_middle", true)}</View>
           <View style={styles.rearSlot}>{renderPassengerSeat("rear_right", true)}</View>
         </View>
+
+        {layout.showThirdRow ? renderBenchRow("Third Row", THIRD_ROW) : null}
+        {layout.showFourthRow ? renderBenchRow("Fourth Row", FOURTH_ROW) : null}
 
         <View style={styles.rearGlass} />
       </View>
@@ -320,6 +347,9 @@ const styles = StyleSheet.create({
   frontRow: {
     flexDirection: "row",
     gap: 12,
+  },
+  frontRowWide: {
+    gap: 8,
   },
   frontSlot: {
     flex: 1,

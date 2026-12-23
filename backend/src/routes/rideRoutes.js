@@ -25,13 +25,11 @@ const {
   updateTripStatus,
   updateLiveLocation,
   submitSafetyReport,
+  getLiveLocation,
 } = require('../controllers/rideController');
 
 const {
   getRideSeats,
-  holdSeat,
-  releaseSeat,
-  confirmSeat,
 } = require('../controllers/seatController');
 
 // Publish a ride
@@ -54,9 +52,6 @@ router.delete('/:id/book', authMiddleware, cancelBooking);
 
 // Real-time seat locking (SCRUM-24)
 router.get('/:id/seats', authMiddleware, getRideSeats);
-router.post('/:id/seats/hold', authMiddleware, holdSeat);
-router.post('/:id/seats/release', authMiddleware, releaseSeat);
-router.post('/:id/seats/confirm', authMiddleware, confirmSeat);
 
 // Driver views their own rides
 router.get('/my-rides', authMiddleware, getMyRides);
@@ -70,5 +65,6 @@ router.put('/:id/cancel', authMiddleware, cancelRide);
 router.put('/:id/trip-status', authMiddleware, updateTripStatus);
 router.put('/:id/live-location', authMiddleware, updateLiveLocation);
 router.post('/:id/safety-report', authMiddleware, submitSafetyReport);
+router.get('/:id/live-location', authMiddleware, getLiveLocation);
 
 module.exports = router;

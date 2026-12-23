@@ -4,6 +4,7 @@ const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
 const Booking = require('../models/Booking');
 const { releaseLocksForCancellation } = require('../services/seatLockService');
+const { parseSeatCapacity, SEAT_CAPACITY_ERROR } = require('../config/seatConfig');
 
 /**
  * Parse departureDate (DD/MM/YYYY) + departureTime (e.g. "8:00 AM")
@@ -60,9 +61,14 @@ const publishRide = async (req, res) => {
       });
     }
 
+    const seatCapacity = parseSeatCapacity(seats);
+    if (seatCapacity === null) {
+      return res.status(400).json({
+        message: SEAT_CAPACITY_ERROR,
+      });
+    }
+
     if (
-      !Number.isInteger(Number(seats)) ||
-      Number(seats) < 1 ||
       !Number.isFinite(Number(cost)) ||
       Number(cost) < 0
     ) {
@@ -119,7 +125,8 @@ const publishRide = async (req, res) => {
       departureDate,
       departureTime,
       departureAt: resolvedDepartureAt,
-      seats: Number(seats),
+      seats: seatCapacity,
+      totalSeats: seatCapacity,
       cost: Number(cost),
       femalePassengersOnly: femalePassengersOnly === true,
       status: 'approved',
@@ -151,7 +158,7 @@ const getApprovedRides = async (req, res) => {
 
     const filter = {
       $or: [
-        { status: 'approved' },
+        { status: 'approved', seats: { $gt: 0 } },
         { status: 'completed', updatedAt: { $gte: oneHourAgo } },
       ],
     };
@@ -321,6 +328,13 @@ const updateTripStatus = async (req, res) => {
 
     const current = ride.tripStatus || 'not_started';
 
+    if (tripStatus === 'en_route') {
+      const unpaidPassenger = await Booking.exists({ rideId: ride._id, status: { $in: ['approved_pending_payment', 'payment_failed'] } });
+      if (unpaidPassenger) return res.status(409).json({ message: 'Resolve all approved passenger payment steps before starting the trip.' });
+      const unrecordedPassenger = await Booking.exists({ rideId: ride._id, status: 'CONFIRMED', boardedAt: null });
+      if (unrecordedPassenger) return res.status(409).json({ message: 'Mark every confirmed passenger as boarded or no-show before starting the trip.' });
+    }
+
     if (NEXT_TRIP_STATUS[current] !== tripStatus) {
       return res.status(400).json({
         message: 'Invalid trip status change.',
@@ -338,13 +352,13 @@ const updateTripStatus = async (req, res) => {
 
     let completedPassengerIds = [];
     if (tripStatus === 'en_route') {
-      await Booking.updateMany({ rideId: ride._id, status: { $in: ['CONFIRMED', 'booked'] } }, { $set: { status: 'IN_PROGRESS' } });
+      await Booking.updateMany({ rideId: ride._id, status: { $in: ['CONFIRMED', 'booked'] }, attendance: 'boarded' }, { $set: { status: 'IN_PROGRESS' } });
     }
     if (tripStatus === 'completed') {
       ride.status = 'completed';
-      const boardedBookings = await Booking.find({ rideId: ride._id, status: 'IN_PROGRESS', attendance: 'boarded' }).select('passengerId').lean();
+      const boardedBookings = await Booking.find({ rideId: ride._id, status: { $in: ['IN_PROGRESS', 'in_progress'] }, $or: [{ attendance: 'boarded' }, { boardedAt: { $ne: null } }] }).select('passengerId').lean();
       completedPassengerIds = [...new Set(boardedBookings.map((booking) => String(booking.passengerId)))];
-      await Booking.updateMany({ rideId: ride._id, status: 'IN_PROGRESS' }, { $set: { status: 'COMPLETED' } });
+      await Booking.updateMany({ rideId: ride._id, status: { $in: ['IN_PROGRESS', 'in_progress'] } }, { $set: { status: 'COMPLETED' } });
     }
 
     await ride.save();
@@ -399,10 +413,25 @@ const submitSafetyReport = async (req, res) => {
   }
 };
 
+const getLiveLocation = async (req, res) => {
+  try {
+    const ride = await Ride.findById(req.params.id).select('driverId liveLocation tripStatus');
+    if (!ride) return res.status(404).json({ message: 'Ride not found.' });
+    if (String(ride.driverId) !== String(req.user.id)) {
+      const hasBooking = await Booking.exists({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['CONFIRMED', 'IN_PROGRESS', 'in_progress', 'COMPLETED', 'completed'] } });
+      if (!hasBooking) return res.status(403).json({ message: 'Only the driver and confirmed passengers can view trip location.' });
+    }
+    return res.status(200).json({ liveLocation: ride.liveLocation, tripStatus: ride.tripStatus });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to load live location.' });
+  }
+};
+
 module.exports = {
   updateTripStatus,
   updateLiveLocation,
   submitSafetyReport,
+  getLiveLocation,
   publishRide,
   getApprovedRides,
   getRideDetails,
