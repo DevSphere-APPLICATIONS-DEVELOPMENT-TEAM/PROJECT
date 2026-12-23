@@ -117,10 +117,16 @@ const rideSchema = new mongoose.Schema(
       default: 'not_started',
     },
     liveLocation: {
-      latitude: { type: Number, default: null },
-      longitude: { type: Number, default: null },
+      latitude: { type: Number, min: -90, max: 90, default: null },
+      longitude: { type: Number, min: -180, max: 180, default: null },
       updatedAt: { type: Date, default: null },
     },
+
+    safetyReports: [{
+      reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      message: { type: String, required: true, maxlength: 1000 },
+      createdAt: { type: Date, default: Date.now },
+    }],
 
     adminRemarks: {
       type: String,
@@ -142,6 +148,7 @@ const rideSchema = new mongoose.Schema(
   { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
 
+rideSchema.index({ departureAt: 1 });
 // Normalize legacy/corrupted seat counts on existing rides (e.g. 22, -1) so
 // unrelated saves (cancel ride, trip status) never fail seat validation.
 rideSchema.pre('validate', function normalizeLegacySeats() {

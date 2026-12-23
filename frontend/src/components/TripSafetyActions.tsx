@@ -13,6 +13,8 @@ import {
   View,
 } from "react-native";
 import { SAFETY_CONTACTS, type SafetyContact } from "../constants/safetyContacts";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { API_URL } from "../constants/api";
 
 export interface TripSummaryInput {
   driverName?: string | null;
@@ -27,6 +29,8 @@ export interface TripSummaryInput {
 }
 
 export interface TripSafetyActionsProps extends TripSummaryInput {
+  rideId?: string;
+  compact?: boolean;
   disabled?: boolean;
 }
 
@@ -115,6 +119,8 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 export default function TripSafetyActions({
+  rideId,
+  compact = false,
   driverName,
   vehicleModel,
   vehicleColor,
@@ -135,6 +141,9 @@ export default function TripSafetyActions({
     message: string;
     isError?: boolean;
   } | null>(null);
+  const [reportText, setReportText] = useState("");
+  const [reportFeedback, setReportFeedback] = useState("");
+  const [reportLoading, setReportLoading] = useState(false);
 
   const shareTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contactTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -171,6 +180,31 @@ export default function TripSafetyActions({
       costPerPerson,
     ]
   );
+
+  const submitSafetyReport = async () => {
+    if (!rideId) {
+      setReportFeedback("Ride details are unavailable for this report.");
+      return;
+    }
+    try {
+      setReportLoading(true);
+      setReportFeedback("");
+      const token = await AsyncStorage.getItem("token");
+      const response = await fetch(`${API_URL}/rides/${rideId}/safety-report`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ message: reportText }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to submit safety report.");
+      setReportText("");
+      setReportFeedback("Safety report saved.");
+    } catch (error) {
+      setReportFeedback(error instanceof Error ? error.message : "Unable to submit safety report.");
+    } finally {
+      setReportLoading(false);
+    }
+  };
 
   const showShareFeedback = (message: string) => {
     if (shareTimerRef.current) clearTimeout(shareTimerRef.current);
@@ -277,15 +311,15 @@ export default function TripSafetyActions({
   };
 
   return (
-    <View style={styles.card}>
-      <Text style={styles.sectionTitle}>Trip Safety & Sharing</Text>
-      <Text style={styles.helperSubtitle}>
+    <View style={[styles.card, compact && styles.compactCard]}>
+      {!compact && <Text style={styles.sectionTitle}>Trip Safety & Sharing</Text>}
+      {!compact && <Text style={styles.helperSubtitle}>
         Share your ride summary with a trusted contact or access emergency
         hotlines anytime.
-      </Text>
+      </Text>}
 
       <View style={styles.buttonRow}>
-        <TouchableOpacity
+        {!compact && <TouchableOpacity
           style={[styles.shareButton, disabled && styles.buttonDisabled]}
           onPress={handleShareTrip}
           disabled={disabled}
@@ -293,7 +327,7 @@ export default function TripSafetyActions({
           accessibilityLabel="Share Trip"
         >
           <Text style={styles.shareButtonText}>↗ Share Trip</Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
 
         <TouchableOpacity
           style={[styles.safetyButton, disabled && styles.buttonDisabled]}
@@ -306,7 +340,7 @@ export default function TripSafetyActions({
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
+      {!compact && <TouchableOpacity
         style={[styles.whatsappRowButton, disabled && styles.buttonDisabled]}
         onPress={handleOpenWhatsApp}
         disabled={disabled}
@@ -314,9 +348,9 @@ export default function TripSafetyActions({
         accessibilityLabel="Share via WhatsApp"
       >
         <Text style={styles.whatsappRowText}>Share via WhatsApp ›</Text>
-      </TouchableOpacity>
+      </TouchableOpacity>}
 
-      {shareFeedback ? (
+      {!compact && shareFeedback ? (
         <View style={styles.feedbackBanner}>
           <Text style={styles.feedbackText}>{shareFeedback}</Text>
         </View>
@@ -498,6 +532,14 @@ export default function TripSafetyActions({
                   </View>
                 );
               })}
+              <View style={styles.reportCard}>
+                <Text style={styles.safetyTipTitle}>Report a safety issue</Text>
+                <TextInput value={reportText} onChangeText={setReportText} placeholder="Describe what happened" style={styles.reportInput} multiline maxLength={1000} />
+                {!!reportFeedback && <Text style={styles.reportFeedback}>{reportFeedback}</Text>}
+                <TouchableOpacity disabled={reportLoading || reportText.trim().length < 5} style={[styles.reportButton, (reportLoading || reportText.trim().length < 5) && styles.buttonDisabled]} onPress={submitSafetyReport}>
+                  <Text style={styles.reportButtonText}>{reportLoading ? "Sending…" : "Submit Safety Report"}</Text>
+                </TouchableOpacity>
+              </View>
             </ScrollView>
 
             <TouchableOpacity
@@ -524,6 +566,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: "#DFD3C5",
   },
+  compactCard: { padding: 0, marginTop: 14, borderWidth: 0, backgroundColor: "transparent" },
   sectionTitle: {
     fontSize: 16,
     fontWeight: "bold",
@@ -720,6 +763,11 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     color: "#333333",
   },
+  reportCard: { marginTop: 12, padding: 12, borderRadius: 10, backgroundColor: "#FFF8F0", borderWidth: 1, borderColor: "#F1E2D3", gap: 8 },
+  reportInput: { minHeight: 75, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: "#E5D9CC", backgroundColor: "#FFFFFF", color: "#333333", textAlignVertical: "top" },
+  reportFeedback: { fontSize: 11, color: "#7A4B1B" },
+  reportButton: { minHeight: 40, borderRadius: 8, backgroundColor: "#A8322A", justifyContent: "center", alignItems: "center", paddingHorizontal: 12 },
+  reportButtonText: { color: "#FFFFFF", fontSize: 12, fontWeight: "700" },
   contactCard: {
     backgroundColor: "#FFFBF6",
     borderWidth: 1,

@@ -11,6 +11,7 @@ const userSchema = new mongoose.Schema(
     profilePicture: { type: String, default: null},
     role: { type: String, enum: ['student', 'admin'], default: 'student' },
     isDriver: { type: Boolean, default: false },
+    completed_rides: { type: Number, min: 0, default: 0 },
     resetOTP: { type: String, default: null },
     resetOTPExpiry: { type: Date, default: null },
     resetOTPAttempts: { type: Number, default: 0 },

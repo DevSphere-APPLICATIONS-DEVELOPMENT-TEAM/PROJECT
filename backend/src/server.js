@@ -5,6 +5,7 @@ const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
 const { initSeatSocket, startSeatExpirySweep } = require('./socket/seatSocket');
+const { startRideCleanupSweep } = require('./services/rideCleanupService');
 
 const authRoutes = require('./routes/authRoutes');
 const driverRoutes = require("./routes/driverRoutes");
@@ -41,6 +42,7 @@ const startServer = async () => {
     const PORT = process.env.PORT || 5000;
 
     startSeatExpirySweep();
+    startRideCleanupSweep();
 
     server.listen(PORT, '0.0.0.0', () => {
       console.log(`Server running on port ${PORT}`);

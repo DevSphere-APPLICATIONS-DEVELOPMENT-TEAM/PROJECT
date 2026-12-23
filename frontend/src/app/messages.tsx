@@ -32,7 +32,10 @@ export default function MessagesScreen() {
       const headers = await tokenHeader();
       const response = await fetch(`${API_URL}/messages`, { headers });
       const data = await response.json();
-      if (response.ok) setInbox(data.conversations || []);
+      if (response.ok) {
+        if (data.currentUserId) setMyId(String(data.currentUserId));
+        setInbox(data.conversations || []);
+      }
     } finally { setLoading(false); }
   }, [tokenHeader]);
 
@@ -40,7 +43,12 @@ export default function MessagesScreen() {
     try {
       const headers = await tokenHeader();
       const savedUser = await AsyncStorage.getItem("user");
-      if (savedUser) setMyId(String(JSON.parse(savedUser)._id || JSON.parse(savedUser).id || ""));
+      let currentUserId = myId;
+      if (savedUser) {
+        const parsedUser = JSON.parse(savedUser);
+        currentUserId = String(parsedUser._id || parsedUser.id || "");
+        setMyId(currentUserId);
+      }
       let id = conversationId;
       if (!id && userId) {
         const createResponse = await fetch(`${API_URL}/messages/conversations`, { method: "POST", headers, body: JSON.stringify({ userId, rideId: rideId || null }) });
@@ -52,8 +60,16 @@ export default function MessagesScreen() {
       const response = await fetch(`${API_URL}/messages/${id}`, { headers });
       const data = await response.json();
       if (response.ok) {
+        if (data.currentUserId) {
+          currentUserId = String(data.currentUserId);
+          setMyId(currentUserId);
+        }
         setConversation(data.conversation);
-        setUser(data.conversation.participants.find((p: Person) => p._id !== myId) || data.conversation.participants[0]);
+        const participants = Array.isArray(data.conversation?.participants) ? data.conversation.participants : [];
+        const requestedUserId = userId ? String(userId) : "";
+        const otherUser = participants.find((participant: Person) => String(participant._id) !== String(currentUserId))
+          || participants.find((participant: Person) => String(participant._id) === requestedUserId);
+        setUser(otherUser || null);
       }
     } catch (error) {
       console.warn("Unable to load messages", error);
@@ -81,7 +97,7 @@ export default function MessagesScreen() {
 
   if (loading) return <View style={styles.loading}><ActivityIndicator color="#F28A24"/><Text style={styles.muted}>Loading messages…</Text></View>;
 
-  if (!conversationId && !userId) return <View style={styles.screen}><View style={styles.top}><BackButton/><Text style={styles.title}>Messages</Text></View>{inbox.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>No conversations yet</Text><Text style={styles.muted}>Open a driver or passenger profile to start a ride-related conversation.</Text></View> : <FlatList contentContainerStyle={styles.inboxContent} data={inbox} keyExtractor={(item) => item._id} renderItem={({ item }) => { const other = item.participants.find((p) => p._id !== myId) || item.participants[0]; const latest = item.messages[item.messages.length - 1]; return <TouchableOpacity style={styles.thread} onPress={() => router.push({ pathname: "/messages", params: { conversationId: item._id } })}><View style={styles.avatar}><Text style={styles.avatarText}>{other?.name?.slice(0,1) || "?"}</Text></View><View style={styles.threadBody}><View style={styles.line}><Text style={styles.person}>{other?.name || "Campus Ride user"}</Text><Text style={styles.time}>{latest ? new Date(latest.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}</Text></View><Text style={styles.preview} numberOfLines={1}>{latest?.text || "Start a conversation"}</Text>{item.rideId && <Text style={styles.context}>{item.rideId.pickup} → {item.rideId.destination}</Text>}</View></TouchableOpacity>; }}/>}<NavBar active="messages"/></View>;
+  if (!conversationId && !userId) return <View style={styles.screen}><View style={styles.top}><BackButton/><Text style={styles.title}>Messages</Text></View>{inbox.length === 0 ? <View style={styles.empty}><Text style={styles.emptyTitle}>No conversations yet</Text><Text style={styles.muted}>Open a driver or passenger profile to start a ride-related conversation.</Text></View> : <FlatList contentContainerStyle={styles.inboxContent} data={inbox} keyExtractor={(item) => item._id} renderItem={({ item }) => { const other = item.participants.find((p) => String(p._id) !== String(myId)) || item.participants[0]; const latest = item.messages[item.messages.length - 1]; return <TouchableOpacity style={styles.thread} onPress={() => router.push({ pathname: "/messages", params: { conversationId: item._id, ...(other?._id ? { userId: other._id } : {}) } })}><View style={styles.avatar}><Text style={styles.avatarText}>{other?.name?.slice(0,1) || "?"}</Text></View><View style={styles.threadBody}><View style={styles.line}><Text style={styles.person}>{other?.name || "Campus Ride user"}</Text><Text style={styles.time}>{latest ? new Date(latest.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""}</Text></View><Text style={styles.preview} numberOfLines={1}>{latest?.text || "Start a conversation"}</Text>{item.rideId && <Text style={styles.context}>{item.rideId.pickup} → {item.rideId.destination}</Text>}</View></TouchableOpacity>; }}/>}<NavBar active="messages"/></View>;
 
   return <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}><View style={styles.top}><TouchableOpacity onPress={() => router.back()}><Text style={styles.backText}>‹</Text></TouchableOpacity><View style={styles.avatar}><Text style={styles.avatarText}>{user?.name?.slice(0,1) || "?"}</Text></View><View><Text style={styles.person}>{user?.name || "Ride conversation"}</Text><Text style={styles.muted}>Private ride conversation</Text></View></View>{conversation?.rideId && <View style={styles.rideContext}><Text style={styles.contextTitle}>Ride details</Text><Text style={styles.context}>{conversation.rideId.pickup} → {conversation.rideId.destination} · {conversation.rideId.departureDate} {conversation.rideId.departureTime}</Text></View>}<ScrollView style={styles.chat} contentContainerStyle={styles.chatContent}>{(conversation?.messages || []).map((message) => { const senderId = typeof message.senderId === "string" ? message.senderId : message.senderId?._id; const own = senderId === myId; return <View key={message._id} style={[styles.bubble, own ? styles.ownBubble : styles.otherBubble]}><Text style={own ? styles.ownText : styles.otherText}>{message.text}</Text><Text style={[styles.messageTime, own && styles.ownTime]}>{new Date(message.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</Text></View>; })}</ScrollView><View style={styles.composer}><TextInput value={text} onChangeText={setText} placeholder="Message about this ride…" style={styles.input} multiline/><TouchableOpacity style={styles.send} onPress={send} disabled={sending || !text.trim()}><Text style={styles.sendText}>{sending ? "…" : "➤"}</Text></TouchableOpacity></View><NavBar active="messages"/></KeyboardAvoidingView>;
 }
