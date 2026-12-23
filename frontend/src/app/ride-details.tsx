@@ -11,7 +11,12 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Location from "expo-location";
+import * as ImagePicker from "expo-image-picker";
+import * as ImageManipulator from "expo-image-manipulator";
 import { API_URL } from "../constants/api";
+import ActiveTripRouteMap from "../components/ActiveTripRouteMap";
+import TripSafetyActions from "../components/TripSafetyActions";
 import BackButton from "../components/BackButton";
 import VisualSeatPicker, {
   SeatId,
@@ -30,6 +35,8 @@ type RideDetails = {
   departureDate: string;
   departureTime: string;
   departureAt?: string | null;
+  tripStatus?: string;
+  liveLocation?: { latitude: number; longitude: number; updatedAt?: string | null } | null;
   seats: number;
   totalSeats?: number | null;
   cost: number;
@@ -59,6 +66,14 @@ export default function RideDetailsScreen() {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [isBooked, setIsBooked] = useState(false);
   const [bookingStatus, setBookingStatus] = useState("");
+  const [bookingId, setBookingId] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "ONLINE" | "" >("");
+  const [driverQrUrl, setDriverQrUrl] = useState("");
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [receiptDraft, setReceiptDraft] = useState("");
+  const [paymentStatus, setPaymentStatus] = useState("");
+  const [agreedFare, setAgreedFare] = useState<number | null>(null);
   const [requestError, setRequestError] = useState("");
   const [isOwnRide, setIsOwnRide] = useState(false);
   const [currentUserId, setCurrentUserId] = useState("");
@@ -161,6 +176,10 @@ export default function RideDetailsScreen() {
           const bookingData = await bookingResponse.json();
           setIsBooked(Boolean(bookingData.booking));
           setBookingStatus(bookingData.booking?.status || "");
+          setBookingId(bookingData.booking?._id || "");
+          setPaymentMethod(bookingData.booking?.payment_method || "");
+          setPaymentStatus(bookingData.booking?.payment_status || "");
+          setAgreedFare(Number.isFinite(Number(bookingData.booking?.currentFare)) ? Number(bookingData.booking.currentFare) : null);
         }
       } catch (err) {
         setError(
@@ -177,6 +196,46 @@ export default function RideDetailsScreen() {
       fetchRideDetails();
     }
   }, [rideId]);
+
+  useEffect(() => {
+    if (!ride?._id || ride.tripStatus !== "en_route") return;
+    const timer = setInterval(async () => {
+      try {
+        const token = await AsyncStorage.getItem("token");
+        const response = await fetch(`${API_URL}/rides/${ride._id}`, { headers: { Authorization: `Bearer ${token}` } });
+        if (!response.ok) return;
+        const data = await response.json();
+        if (data.ride) setRide(data.ride);
+      } catch {
+        // Keep the last known location visible when a refresh is unavailable.
+      }
+    }, 12000);
+    return () => clearInterval(timer);
+  }, [ride?._id, ride?.tripStatus]);
+
+  useEffect(() => {
+    if (!isOwnRide || !ride?._id || ride.tripStatus !== "en_route") return;
+    let stopped = false;
+    let subscription: Location.LocationSubscription | null = null;
+    const startTracking = async () => {
+      const permission = await Location.requestForegroundPermissionsAsync();
+      if (permission.status !== "granted" || stopped) return;
+      subscription = await Location.watchPositionAsync({ accuracy: Location.Accuracy.Balanced, timeInterval: 10000, distanceInterval: 25 }, async ({ coords }) => {
+        if (stopped) return;
+        const liveLocation = { latitude: coords.latitude, longitude: coords.longitude, updatedAt: new Date().toISOString() };
+        setRide((current) => current ? { ...current, liveLocation } : current);
+        try {
+          const token = await AsyncStorage.getItem("token");
+          await fetch(`${API_URL}/rides/${ride._id}/live-location`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ latitude: coords.latitude, longitude: coords.longitude }) });
+        } catch {
+          // Keep tracking and retry on the next device update.
+        }
+      });
+      if (stopped) subscription.remove();
+    };
+    startTracking().catch(() => undefined);
+    return () => { stopped = true; subscription?.remove(); };
+  }, [isOwnRide, ride?._id, ride?.tripStatus]);
 
   if (loading) {
     return (
@@ -204,7 +263,20 @@ export default function RideDetailsScreen() {
     );
   }
 
+  if (ride.tripStatus === "en_route" || bookingStatus === "IN_PROGRESS") {
+    return (
+      <View style={styles.container}>
+        <View style={styles.activeTripHeader}><BackButton /><Text style={styles.title}>Trip in Progress</Text></View>
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.activeTripContent}>
+          <ActiveTripRouteMap pickup={ride.pickup} destination={ride.destination} liveLocation={ride.liveLocation} />
+          <TripSafetyActions compact rideId={ride._id} driverName={ride.driverId?.name} pickup={ride.pickup} destination={ride.destination} departureDate={displayDepartureDate(ride)} departureTime={displayDepartureTime(ride)} costPerPerson={ride.cost} />
+        </ScrollView>
+      </View>
+    );
+  }
+
   const driver = ride.driverId;
+  const approvedForPayment = ["APPROVED", "approved_pending_payment"].includes(bookingStatus);
 
   const handleBookRide = async () => {
     if (isBooked) {
@@ -244,6 +316,76 @@ export default function RideDetailsScreen() {
       setRequestError(message);
     } finally {
       setBookingLoading(false);
+    }
+  };
+
+  const selectPaymentMethod = async (method: "CASH" | "ONLINE") => {
+    if (!bookingId) {
+      setPaymentError("Booking details could not be found. Please reopen this ride.");
+      return;
+    }
+    try {
+      setPaymentLoading(true);
+      setPaymentError("");
+      const token = await AsyncStorage.getItem("token");
+      if (!token) throw new Error("Please log in again.");
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/payment-method`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ payment_method: method }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to select payment method.");
+      setPaymentMethod(method);
+      setDriverQrUrl(data.driver_qr_url || "");
+      setPaymentStatus(data.booking?.payment_status || "UNPAID");
+      setAgreedFare(Number.isFinite(Number(data.agreed_fare)) ? Number(data.agreed_fare) : agreedFare);
+      if (method === "CASH") setBookingStatus(data.booking?.status || "CONFIRMED");
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to select payment method.");
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
+
+  const chooseReceipt = async () => {
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) throw new Error("Allow photo access to select your payment receipt.");
+      const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images"], allowsEditing: false, quality: 0.8 });
+      if (result.canceled || !result.assets?.[0]?.uri) return;
+      const processed = await ImageManipulator.manipulateAsync(result.assets[0].uri, [{ resize: { width: 900 } }], { compress: 0.82, format: ImageManipulator.SaveFormat.JPEG, base64: true });
+      if (!processed.base64) throw new Error("Could not read the selected receipt image.");
+      setReceiptDraft(`data:image/jpeg;base64,${processed.base64}`);
+      setPaymentError("");
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to select the receipt image.");
+    }
+  };
+
+  const submitReceipt = async () => {
+    if (!receiptDraft || !bookingId) {
+      setPaymentError("Upload a receipt screenshot first.");
+      return;
+    }
+    try {
+      setPaymentLoading(true);
+      setPaymentError("");
+      const token = await AsyncStorage.getItem("token");
+      if (!token) throw new Error("Please log in again.");
+      const response = await fetch(`${API_URL}/bookings/${bookingId}/submit-payment`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ payment_proof_url: receiptDraft }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || "Unable to submit payment proof.");
+      setPaymentStatus(data.booking?.payment_status || "AWAITING_CONFIRMATION");
+      setReceiptDraft("");
+    } catch (err) {
+      setPaymentError(err instanceof Error ? err.message : "Unable to submit payment proof.");
+    } finally {
+      setPaymentLoading(false);
     }
   };
 
@@ -395,12 +537,12 @@ export default function RideDetailsScreen() {
         </View>
 
         {/* Select Your Seat */}
-        <View style={styles.card}>
+        <View style={[styles.card, approvedForPayment && !isOwnRide && styles.paymentCard]}>
           <View style={styles.seatCardHeader}>
             <Text style={[styles.sectionTitle, styles.seatSectionTitle]}>
-              {isOwnRide ? "Live Seat Map" : "Select Your Seat"}
+              {approvedForPayment && !isOwnRide ? "Payment Method" : isOwnRide ? "Live Seat Map" : "Select Your Seat"}
             </Text>
-            <View
+            {!(approvedForPayment && !isOwnRide) && <View
               style={[
                 styles.connectionBadge,
                 connected ? styles.connectionLive : styles.connectionOffline,
@@ -420,9 +562,52 @@ export default function RideDetailsScreen() {
               >
                 {connected ? "Live" : loadingSeats ? "Syncing..." : "Offline"}
               </Text>
-            </View>
+            </View>}
           </View>
 
+          {approvedForPayment && !isOwnRide ? (
+            <View style={styles.paymentChoicePanel}>
+              <Text style={styles.paymentChoiceTitle}>Choose your payment method</Text>
+              <Text style={styles.paymentChoiceHint}>Agreed fare · RM {Number(agreedFare ?? ride.cost).toFixed(2)}</Text>
+              {!!paymentError && <Text style={styles.paymentChoiceError}>{paymentError}</Text>}
+              {paymentMethod === "CASH" || bookingStatus === "CONFIRMED" ? (
+                <View style={styles.cashConfirmed}>
+                  <Text style={styles.cashConfirmedTitle}>Cash selected · Booking confirmed</Text>
+                  <Text style={styles.paymentChoiceHint}>Pay the driver in cash during the ride.</Text>
+                </View>
+              ) : paymentMethod === "ONLINE" && driverQrUrl ? (
+                <View style={styles.qrPaymentPanel}>
+                  <Text style={styles.paymentChoiceHint}>Scan the driver’s DuitNow QR, then upload your receipt screenshot.</Text>
+                  <Image source={{ uri: driverQrUrl }} style={styles.driverQrImage} resizeMode="contain" />
+                  {paymentStatus === "AWAITING_CONFIRMATION" ? <Text style={styles.paymentChoiceHint}>Awaiting driver confirmation of your payment.</Text> : <>
+                    {paymentStatus === "REJECTED" && <Text style={styles.paymentChoiceError}>Payment was not received. Upload a new receipt or choose cash.</Text>}
+                    {!!receiptDraft && <Image source={{ uri: receiptDraft }} style={styles.receiptDraftImage} resizeMode="contain" />}
+                    <View style={styles.paymentChoiceActions}>
+                      <TouchableOpacity disabled={paymentLoading} style={styles.paymentSecondaryAction} onPress={chooseReceipt}>
+                        <Text style={styles.paymentSecondaryText}>{receiptDraft ? "Replace receipt screenshot" : "Upload receipt screenshot"}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity disabled={paymentLoading || !receiptDraft} style={[styles.paymentSubmitAction, (!receiptDraft || paymentLoading) && styles.buttonDisabled]} onPress={submitReceipt}>
+                        {paymentLoading ? <ActivityIndicator color="#FFFFFF" size="small" /> : <Text style={styles.paymentSecondaryText}>I Have Paid</Text>}
+                      </TouchableOpacity>
+                    </View>
+                  </>}
+                </View>
+              ) : (
+                <View style={styles.paymentChoiceActions}>
+                  <TouchableOpacity disabled={paymentLoading} style={styles.paymentOptionButton} onPress={() => selectPaymentMethod("CASH")}>
+                    {paymentLoading ? <ActivityIndicator color="#13855C" /> : <Text style={styles.paymentOptionTitle}>Cash</Text>}
+                    {!paymentLoading && <Text style={styles.paymentOptionHint}>Confirm now and pay the driver</Text>}
+                  </TouchableOpacity>
+                  <TouchableOpacity disabled={paymentLoading} style={styles.paymentOptionButton} onPress={() => selectPaymentMethod("ONLINE")}>
+                    <Text style={styles.paymentOptionTitle}>DuitNow QR</Text>
+                    <Text style={styles.paymentOptionHint}>Pay online and submit a receipt</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          ) : null}
+
+          {!(approvedForPayment && !isOwnRide) && <>
           <VisualSeatPicker
             maxSeats={clampSeatCount(ride.totalSeats ?? ride.seats)}
             enabledSeatIds={enabledSeatIds}
@@ -433,7 +618,7 @@ export default function RideDetailsScreen() {
               clearSeatError();
               setSelectedSeat((current) => (current === seatId ? null : seatId));
             }}
-            disabled={isOwnRide || actionLoading || bookingLoading}
+            disabled={isOwnRide || actionLoading || bookingLoading || isBooked}
             disabledMessage={
               isOwnRide
                 ? "You published this ride. Passengers can select the available seats."
@@ -490,6 +675,7 @@ export default function RideDetailsScreen() {
               )}
             </View>
           )}
+          </>}
         </View>
 
         <Text style={styles.footerText}>
@@ -497,7 +683,7 @@ export default function RideDetailsScreen() {
         </Text>
       </ScrollView>
 
-      {!isOwnRide && (
+      {!isOwnRide && !approvedForPayment && (
         <View style={styles.bookingFooter}>
           {!!requestError && <Text style={styles.requestError}>{requestError}</Text>}
           <TouchableOpacity
@@ -511,7 +697,7 @@ export default function RideDetailsScreen() {
             ) : (
               <Text style={styles.bookButtonText}>
                 {isBooked
-                  ? `${["APPROVED", "approved_pending_payment"].includes(bookingStatus) ? "Seat held · payment needed" : bookingStatus === "booked" || bookingStatus === "CONFIRMED" ? "Confirmed" : bookingStatus === "rejected" ? "Rejected" : bookingStatus === "expired" ? "Hold expired" : "Request sent"} — View Activity`
+                  ? `${approvedForPayment ? "Continue to Payment" : bookingStatus === "CONFIRMED" || bookingStatus === "booked" ? "View Confirmed Booking" : bookingStatus === "rejected" ? "Request Rejected — View Activity" : "Request Sent — View Activity"}`
                   : ride.seats < 1
                   ? "No Seats Available"
                   : "Send Ride Request"}
@@ -529,6 +715,8 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#FFF9F2",
   },
+  activeTripHeader: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 20, paddingTop: 50, paddingBottom: 14, backgroundColor: "#FFF9F2" },
+  activeTripContent: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 30 },
   content: {
     paddingHorizontal: 20,
     paddingTop: 55,
@@ -819,6 +1007,43 @@ const styles = StyleSheet.create({
     marginTop: 14,
     gap: 10,
   },
+  approvalBanner: {
+    marginBottom: 14,
+    padding: 13,
+    gap: 7,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#BCE4D0",
+    backgroundColor: "#F0FAF5",
+  },
+  approvalTitle: { color: "#146C4A", fontSize: 13, fontWeight: "800" },
+  approvalText: { color: "#51675B", fontSize: 12, lineHeight: 17 },
+  approvalAction: {
+    alignSelf: "flex-start",
+    minHeight: 40,
+    justifyContent: "center",
+    borderRadius: 9,
+    paddingHorizontal: 14,
+    backgroundColor: "#13855C",
+  },
+  approvalActionText: { color: "#FFFFFF", fontSize: 12, fontWeight: "800" },
+  paymentCard: { backgroundColor: "#F0FAF5", borderColor: "#BCE4D0" },
+  paymentChoicePanel: { gap: 10 },
+  paymentChoiceTitle: { color: "#146C4A", fontSize: 15, fontWeight: "800" },
+  paymentChoiceHint: { color: "#51675B", fontSize: 12, lineHeight: 17 },
+  paymentChoiceError: { color: "#A8322A", fontSize: 12 },
+  paymentChoiceActions: { gap: 9, marginTop: 3 },
+  paymentOptionButton: { minHeight: 58, padding: 12, borderRadius: 10, borderWidth: 1, borderColor: "#BCE4D0", backgroundColor: "#FFFFFF", justifyContent: "center" },
+  paymentOptionTitle: { color: "#146C4A", fontSize: 14, fontWeight: "800" },
+  paymentOptionHint: { color: "#66756B", fontSize: 11, marginTop: 3 },
+  cashConfirmed: { padding: 12, borderRadius: 10, backgroundColor: "#FFFFFF" },
+  cashConfirmedTitle: { color: "#146C4A", fontSize: 13, fontWeight: "800", marginBottom: 4 },
+  qrPaymentPanel: { alignItems: "center", gap: 8 },
+  driverQrImage: { width: 190, height: 190, backgroundColor: "#FFFFFF", borderRadius: 10 },
+  receiptDraftImage: { width: "100%", height: 160, backgroundColor: "#FFFFFF", borderRadius: 10 },
+  paymentSecondaryAction: { minHeight: 40, paddingHorizontal: 14, borderRadius: 9, backgroundColor: "#13855C", justifyContent: "center" },
+  paymentSubmitAction: { minHeight: 40, paddingHorizontal: 14, borderRadius: 9, backgroundColor: "#D97212", justifyContent: "center" },
+  paymentSecondaryText: { color: "#FFFFFF", fontWeight: "800", fontSize: 12 },
   passengerLegacySeatActions: { display: "none" },
   holdSeatButton: {
     height: 44,
