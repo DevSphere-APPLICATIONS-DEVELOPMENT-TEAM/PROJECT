@@ -6,26 +6,36 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Alert,
   Image,
+  ActivityIndicator,
 } from "react-native";
 import { useRouter, useFocusEffect } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NavBar from "../components/NavBar";
 import BackButton from "../components/BackButton";
 import LogoutButton from "../components/LogoutButton";
+import { API_URL } from "../constants/api";
 
 type User = {
+  _id?: string;
+  id?: string;
   name: string;
   matricNumber?: string;
   matricNo?: string;
   profilePicture?: string | null;
+  completed_rides?: number;
 };
+
+type ReceivedReview = { reviewer?: { name?: string }; targetRole?: "driver" | "passenger"; rating?: number; comment?: string; submittedAt?: string; ride?: { pickup?: string; destination?: string } };
 
 export default function Profile() {
   const router = useRouter();
 
   const [user, setUser] = useState<User | null>(null);
+  const [reviews, setReviews] = useState<ReceivedReview[]>([]);
+  const [completedRides, setCompletedRides] = useState(0);
+  const [reliabilityPercent, setReliabilityPercent] = useState(100);
+  const [reviewsLoading, setReviewsLoading] = useState(true);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -45,18 +55,27 @@ export default function Profile() {
                 userData.profilePicture || savedImage || null,
             });
           }
+          const token = await AsyncStorage.getItem("token");
+          if (token) {
+            const response = await fetch(`${API_URL}/auth/profile`, { headers: { Authorization: `Bearer ${token}` } });
+            const data = await response.json();
+            if (response.ok) {
+              setUser(data.user || null);
+              setReviews(Array.isArray(data.reviews) ? data.reviews : []);
+              setCompletedRides(Number(data.completedRides ?? data.user?.completed_rides ?? 0));
+              setReliabilityPercent(Number(data.reliabilityPercent ?? 100));
+            }
+          }
         } catch (error) {
           console.log("Unable to retrieve user:", error);
+        } finally {
+          setReviewsLoading(false);
         }
       };
 
       loadUser();
     }, [])
   );
-
-  const showComingSoon = (feature: string) => {
-    Alert.alert(feature, "This feature is coming soon!");
-  };
 
   return (
     <View style={styles.screen}>
@@ -119,7 +138,7 @@ export default function Profile() {
           <View style={styles.statsRow}>
             <View style={styles.statItem}>
               <Text style={styles.statIcon}>🚘</Text>
-              <Text style={styles.statNumber}>0</Text>
+              <Text style={styles.statNumber}>{completedRides}</Text>
               <Text style={styles.statLabel}>Rides</Text>
             </View>
 
@@ -127,7 +146,7 @@ export default function Profile() {
 
             <View style={styles.statItem}>
               <Text style={styles.statIcon}>⭐</Text>
-              <Text style={styles.statNumber}>—</Text>
+              <Text style={styles.statNumber}>{reviews.length ? (reviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / reviews.length).toFixed(1) : "—"}</Text>
               <Text style={styles.statLabel}>Rating</Text>
             </View>
 
@@ -135,28 +154,17 @@ export default function Profile() {
 
             <View style={styles.statItem}>
               <Text style={styles.statIcon}>🌿</Text>
-              <Text style={styles.statNumber}>—</Text>
+              <Text style={styles.statNumber}>{reliabilityPercent}%</Text>
               <Text style={styles.statLabel}>Reliability</Text>
             </View>
           </View>
         </View>
 
         {/* My Reviews */}
-        <TouchableOpacity
-          style={styles.menuCard}
-          onPress={() => showComingSoon("My Reviews")}
-        >
-          <Text style={styles.menuIcon}>⭐</Text>
-
-          <View style={styles.menuDetails}>
-            <Text style={styles.menuTitle}>My Reviews</Text>
-            <Text style={styles.menuDescription}>
-              Ratings and feedback received
-            </Text>
-          </View>
-
-          <Text style={styles.arrow}>›</Text>
-        </TouchableOpacity>
+        <View style={styles.reviewsCard}>
+          <Text style={styles.reviewsTitle}>⭐  Reviews received</Text>
+          {reviewsLoading ? <ActivityIndicator color="#F28A24" /> : reviews.length === 0 ? <Text style={styles.reviewEmpty}>Completed ride reviews will appear here.</Text> : reviews.slice(0, 5).map((review, index) => <View key={`${review.submittedAt}-${index}`} style={styles.reviewItem}><View style={styles.reviewTop}><Text style={styles.reviewAuthor}>{review.reviewer?.name || "CampusRide user"}</Text><Text style={styles.reviewRating}>{"★".repeat(Math.max(0, Math.min(5, Number(review.rating || 0))))} {review.rating}/5</Text></View><Text style={styles.reviewTrip}>{review.ride?.pickup || "Ride"} → {review.ride?.destination || ""}</Text>{review.comment ? <Text style={styles.reviewComment}>{review.comment}</Text> : null}</View>)}
+        </View>
 
         <TouchableOpacity
           style={styles.driverButton}
@@ -334,6 +342,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
   },
+  reviewsCard: { backgroundColor: "#FFFFFF", borderWidth: 1, borderColor: "#F1E7DB", borderRadius: 16, padding: 16, marginBottom: 12 },
+  reviewsTitle: { fontSize: 15, fontWeight: "bold", color: "#292929", marginBottom: 10 },
+  reviewEmpty: { color: "#81776D", fontSize: 12 },
+  reviewItem: { borderTopWidth: 1, borderTopColor: "#F2EEE8", paddingVertical: 10, gap: 4 },
+  reviewTop: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  reviewAuthor: { flex: 1, fontSize: 12, fontWeight: "700", color: "#39332D" },
+  reviewRating: { color: "#A15B17", fontWeight: "700", fontSize: 11 },
+  reviewTrip: { color: "#8A7F74", fontSize: 10 },
+  reviewComment: { color: "#5B5148", fontSize: 12, lineHeight: 17 },
 
   menuIcon: {
     fontSize: 28,
