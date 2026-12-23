@@ -14,9 +14,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
 import VisualSeatPicker, {
-  SEAT_LABELS,
   SeatId,
 } from "../components/VisualSeatPicker";
+import { clampSeatCount, getSeatLabel } from "../constants/seats";
 import { formatCountdown, useSeatSocket } from "../hooks/useSeatSocket";
 import {
   displayDepartureDate,
@@ -31,6 +31,7 @@ type RideDetails = {
   departureTime: string;
   departureAt?: string | null;
   seats: number;
+  totalSeats?: number | null;
   cost: number;
   driverId: {
     _id?: string;
@@ -423,7 +424,7 @@ export default function RideDetailsScreen() {
           </View>
 
           <VisualSeatPicker
-            maxSeats={ride.seats}
+            maxSeats={clampSeatCount(ride.totalSeats ?? ride.seats)}
             enabledSeatIds={enabledSeatIds}
             seatStatuses={seatStatuses}
             seatCaptions={seatCaptions}
@@ -467,7 +468,7 @@ export default function RideDetailsScreen() {
                   <View key={seat.seatId} style={styles.driverSeatRow}>
                     <View style={styles.driverSeatInfo}>
                       <Text style={styles.driverSeatName}>
-                        {SEAT_LABELS[seat.seatId]}
+                        {getSeatLabel(seat.seatId)}
                       </Text>
                       <Text
                         style={[

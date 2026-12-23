@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { SEAT_IDS } = require('../config/seatConfig');
 
 const bookingSchema = new mongoose.Schema(
   {
@@ -14,7 +15,7 @@ const bookingSchema = new mongoose.Schema(
     },
     seatId: {
       type: String,
-      enum: ['front_left', 'rear_left', 'rear_middle', 'rear_right'],
+      enum: SEAT_IDS,
       default: null,
     },
     status: {

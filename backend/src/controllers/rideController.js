@@ -4,6 +4,7 @@ const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
 const Booking = require('../models/Booking');
 const { releaseLocksForCancellation } = require('../services/seatLockService');
+const { parseSeatCapacity, SEAT_CAPACITY_ERROR } = require('../config/seatConfig');
 
 /**
  * Parse departureDate (DD/MM/YYYY) + departureTime (e.g. "8:00 AM")
@@ -60,9 +61,14 @@ const publishRide = async (req, res) => {
       });
     }
 
+    const seatCapacity = parseSeatCapacity(seats);
+    if (seatCapacity === null) {
+      return res.status(400).json({
+        message: SEAT_CAPACITY_ERROR,
+      });
+    }
+
     if (
-      !Number.isInteger(Number(seats)) ||
-      Number(seats) < 1 ||
       !Number.isFinite(Number(cost)) ||
       Number(cost) < 0
     ) {
@@ -119,7 +125,8 @@ const publishRide = async (req, res) => {
       departureDate,
       departureTime,
       departureAt: resolvedDepartureAt,
-      seats: Number(seats),
+      seats: seatCapacity,
+      totalSeats: seatCapacity,
       cost: Number(cost),
       femalePassengersOnly: femalePassengersOnly === true,
       status: 'approved',

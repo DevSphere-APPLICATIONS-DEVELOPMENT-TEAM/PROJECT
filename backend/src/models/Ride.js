@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 
-const SEAT_IDS = ['front_left', 'rear_left', 'rear_middle', 'rear_right'];
+const {
+  SEAT_IDS,
+  MIN_PASSENGER_SEATS,
+  MAX_PASSENGER_SEATS,
+  clampSeatCount,
+} = require('../config/seatConfig');
 
 const seatLockSchema = new mongoose.Schema(
   {
@@ -67,10 +72,25 @@ const rideSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Remaining passenger seats (decremented on approval; 0 when fully booked)
     seats: {
       type: Number,
       required: true,
-      min: 1,
+      min: 0,
+      max: MAX_PASSENGER_SEATS,
+    },
+
+    // Fixed passenger capacity offered at publish time (excludes driver).
+    // Optional so legacy rides created before this field still load.
+    totalSeats: {
+      type: Number,
+      min: MIN_PASSENGER_SEATS,
+      max: MAX_PASSENGER_SEATS,
+      validate: {
+        validator: (value) => value === undefined || value === null || Number.isInteger(value),
+        message: 'Total seats must be a whole number.',
+      },
+      default: undefined,
     },
 
     cost: {
@@ -121,6 +141,21 @@ const rideSchema = new mongoose.Schema(
   },
   { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
 );
+
+// Normalize legacy/corrupted seat counts on existing rides (e.g. 22, -1) so
+// unrelated saves (cancel ride, trip status) never fail seat validation.
+rideSchema.pre('validate', function normalizeLegacySeats() {
+  if (!this.isNew) {
+    const seats = Number(this.seats);
+    if (!Number.isFinite(seats) || seats < 0 || seats > MAX_PASSENGER_SEATS) {
+      this.seats = clampSeatCount(this.seats);
+    }
+    if (this.totalSeats !== undefined && this.totalSeats !== null) {
+      const clampedTotal = clampSeatCount(this.totalSeats);
+      this.totalSeats = clampedTotal >= MIN_PASSENGER_SEATS ? clampedTotal : undefined;
+    }
+  }
+});
 
 rideSchema.virtual('workflowState').get(function workflowState() {
   if (this.status === 'cancelled') return 'CANCELLED';
