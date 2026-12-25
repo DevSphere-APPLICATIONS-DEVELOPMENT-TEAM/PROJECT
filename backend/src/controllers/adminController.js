@@ -70,4 +70,34 @@ const setSuspension = async (req, res) => {
   }
 };
 
-module.exports = { getReportedUsers, setSuspension };
+// Days are counted in Malaysia time (UTC+8), wherever the server runs
+const MYT_OFFSET = 8 * 60 * 60 * 1000;
+const DAY = 24 * 60 * 60 * 1000;
+
+const getStats = async (req, res) => {
+  try {
+    if (!(await requireAdmin(req, res))) return;
+
+    const local = new Date(Date.now() + MYT_OFFSET);
+    const start = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - MYT_OFFSET);
+    const end = new Date(start.getTime() + DAY);
+    const weekAgo = new Date(end.getTime() - 7 * DAY);
+
+    const [totalBookings, bookingsToday, totalRides, ridesToday, totalUsers, drivers, passengers] = await Promise.all([
+      Booking.countDocuments(),
+      Booking.countDocuments({ createdAt: { $gte: start, $lt: end } }),
+      Ride.countDocuments(),
+      Ride.countDocuments({ departureAt: { $gte: start, $lt: end }, status: { $nin: ['cancelled', 'rejected'] } }),
+      User.countDocuments({ role: 'student' }),
+      Ride.distinct('driverId', { createdAt: { $gte: weekAgo } }),
+      Booking.distinct('passengerId', { updatedAt: { $gte: weekAgo } }),
+    ]);
+    const activeUsers = new Set([...drivers, ...passengers].map(String)).size;
+
+    return res.status(200).json({ totalBookings, bookingsToday, totalRides, ridesToday, totalUsers, activeUsers });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to load statistics.' });
+  }
+};
+
+module.exports = { getReportedUsers, setSuspension, getStats };
