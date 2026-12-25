@@ -16,6 +16,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
 import LogoutButton from "../components/LogoutButton";
+import ReportedUsers from "../components/ReportedUsers";
+import AdminStats from "../components/AdminStats";
 
 type Application = {
   _id: string;
@@ -36,6 +38,7 @@ type Application = {
 
 export default function AdminDashboard() {
   const router = useRouter();
+  const [tab, setTab] = useState<"manage" | "stats">("manage");
   const [applications, setApplications] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
   const [remarks, setRemarks] = useState<{ [key: string]: string }>({});
@@ -147,123 +150,139 @@ export default function AdminDashboard() {
 
         <Text style={styles.title}>Admin Dashboard</Text>
         <Text style={styles.subtitle}>
-          Manage student driver applications
+          Manage applications, reports and app usage
         </Text>
 
-        <TouchableOpacity
-          style={styles.refreshButton}
-          onPress={loadApplications}
-        >
-          <Text style={styles.refreshText}>Refresh Applications</Text>
-        </TouchableOpacity>
+        <View style={styles.tabRow}>
+          {(["manage", "stats"] as const).map((key) => (
+            <TouchableOpacity key={key} style={[styles.tab, tab === key && styles.tabActive]} onPress={() => setTab(key)}>
+              <Text style={[styles.tabText, tab === key && styles.tabTextActive]}>{key === "manage" ? "Manage" : "Stats"}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
 
-        <Text style={styles.sectionTitle}>
-          Pending Applications ({applications.length})
-        </Text>
-
-        {loading ? (
-          <ActivityIndicator size="large" color="#F59E0B" />
-        ) : applications.length === 0 ? (
-          <Text style={styles.emptyText}>
-            No pending driver applications.
-          </Text>
+        {tab === "stats" ? (
+          <AdminStats />
         ) : (
-          applications.map((item) => (
-            <View key={item._id} style={styles.card}>
-              <Text style={styles.name}>
-                {item.userId?.name || "Unknown Student"}
-              </Text>
+          <>
+            <TouchableOpacity
+              style={styles.refreshButton}
+              onPress={loadApplications}
+            >
+              <Text style={styles.refreshText}>Refresh Applications</Text>
+            </TouchableOpacity>
 
-              <Text style={styles.detail}>
-                Matric No: {item.userId?.matricNumber || "-"}
-              </Text>
-              <Text style={styles.detail}>
-                Email: {item.userId?.email || "-"}
-              </Text>
-              <Text style={styles.detail}>
-                Phone: {item.userId?.phone || "-"}
-              </Text>
+            <Text style={styles.sectionTitle}>
+              Pending Applications ({applications.length})
+            </Text>
 
-              <View style={styles.divider} />
-
-              <Text style={styles.vehicleTitle}>Vehicle Information</Text>
-              <Text style={styles.detail}>
-                Model: {item.vehicleModel}
+            {loading ? (
+              <ActivityIndicator size="large" color="#F59E0B" />
+            ) : applications.length === 0 ? (
+              <Text style={styles.emptyText}>
+                No pending driver applications.
               </Text>
-              <Text style={styles.detail}>
-                Color: {item.vehicleColor}
-              </Text>
-              <Text style={styles.detail}>
-                Plate Number: {item.plateNumber}
-              </Text>
-              <Text style={styles.detail}>
-                License Number: {item.licenseNumber}
-              </Text>
-
-              <View style={styles.divider} />
-
-              <Text style={styles.vehicleTitle}>Submitted Documents</Text>
-              <View style={styles.photoRow}>
-                <View style={styles.photoContainer}>
-                  <Text style={styles.photoLabel}>Driving Licence</Text>
-                  {item.licencePhoto ? (
-                    <Image
-                      source={{ uri: item.licencePhoto }}
-                      style={styles.docImage}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <Text style={styles.noPhotoText}>No photo uploaded</Text>
-                  )}
-                </View>
-
-                <View style={styles.photoContainer}>
-                  <Text style={styles.photoLabel}>UTM Car Sticker</Text>
-                  {item.stickerPhoto ? (
-                    <Image
-                      source={{ uri: item.stickerPhoto }}
-                      style={styles.docImage}
-                      resizeMode="cover"
-                    />
-                  ) : (
-                    <Text style={styles.noPhotoText}>No photo uploaded</Text>
-                  )}
-                </View>
-              </View>
-
-              <TextInput
-                style={styles.input}
-                placeholder="Rejection reason (required to reject)"
-                value={remarks[item._id] || ""}
-                onChangeText={(value) =>
-                  setRemarks((previous) => ({
-                    ...previous,
-                    [item._id]: value,
-                  }))
-                }
-              />
-
-              <View style={styles.buttonRow}>
-                <TouchableOpacity
-                  style={styles.approveButton}
-                  disabled={processing === item._id}
-                  onPress={() => handleDecision(item._id, "approve")}
-                >
-                  <Text style={styles.buttonText}>
-                    {processing === item._id ? "Processing..." : "Approve"}
+            ) : (
+              applications.map((item) => (
+                <View key={item._id} style={styles.card}>
+                  <Text style={styles.name}>
+                    {item.userId?.name || "Unknown Student"}
                   </Text>
-                </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={styles.rejectButton}
-                  disabled={processing === item._id}
-                  onPress={() => handleDecision(item._id, "reject")}
-                >
-                  <Text style={styles.buttonText}>Reject</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-          ))
+                  <Text style={styles.detail}>
+                    Matric No: {item.userId?.matricNumber || "-"}
+                  </Text>
+                  <Text style={styles.detail}>
+                    Email: {item.userId?.email || "-"}
+                  </Text>
+                  <Text style={styles.detail}>
+                    Phone: {item.userId?.phone || "-"}
+                  </Text>
+
+                  <View style={styles.divider} />
+
+                  <Text style={styles.vehicleTitle}>Vehicle Information</Text>
+                  <Text style={styles.detail}>
+                    Model: {item.vehicleModel}
+                  </Text>
+                  <Text style={styles.detail}>
+                    Color: {item.vehicleColor}
+                  </Text>
+                  <Text style={styles.detail}>
+                    Plate Number: {item.plateNumber}
+                  </Text>
+                  <Text style={styles.detail}>
+                    License Number: {item.licenseNumber}
+                  </Text>
+
+                  <View style={styles.divider} />
+
+                  <Text style={styles.vehicleTitle}>Submitted Documents</Text>
+                  <View style={styles.photoRow}>
+                    <View style={styles.photoContainer}>
+                      <Text style={styles.photoLabel}>Driving Licence</Text>
+                      {item.licencePhoto ? (
+                        <Image
+                          source={{ uri: item.licencePhoto }}
+                          style={styles.docImage}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <Text style={styles.noPhotoText}>No photo uploaded</Text>
+                      )}
+                    </View>
+
+                    <View style={styles.photoContainer}>
+                      <Text style={styles.photoLabel}>UTM Car Sticker</Text>
+                      {item.stickerPhoto ? (
+                        <Image
+                          source={{ uri: item.stickerPhoto }}
+                          style={styles.docImage}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <Text style={styles.noPhotoText}>No photo uploaded</Text>
+                      )}
+                    </View>
+                  </View>
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Rejection reason (required to reject)"
+                    value={remarks[item._id] || ""}
+                    onChangeText={(value) =>
+                      setRemarks((previous) => ({
+                        ...previous,
+                        [item._id]: value,
+                      }))
+                    }
+                  />
+
+                  <View style={styles.buttonRow}>
+                    <TouchableOpacity
+                      style={styles.approveButton}
+                      disabled={processing === item._id}
+                      onPress={() => handleDecision(item._id, "approve")}
+                    >
+                      <Text style={styles.buttonText}>
+                        {processing === item._id ? "Processing..." : "Approve"}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.rejectButton}
+                      disabled={processing === item._id}
+                      onPress={() => handleDecision(item._id, "reject")}
+                    >
+                      <Text style={styles.buttonText}>Reject</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))
+            )}
+
+            <ReportedUsers />
+          </>
         )}
 
         <LogoutButton />
@@ -289,6 +308,29 @@ const styles = StyleSheet.create({
   subtitle: {
     color: "#78716C",
     marginTop: 5,
+  },
+  tabRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 18,
+  },
+  tab: {
+    flex: 1,
+    padding: 11,
+    borderRadius: 10,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#F59E0B",
+  },
+  tabActive: {
+    backgroundColor: "#F59E0B",
+  },
+  tabText: {
+    color: "#B45309",
+    fontWeight: "bold",
+  },
+  tabTextActive: {
+    color: "#FFFFFF",
   },
   refreshButton: {
     backgroundColor: "#F59E0B",

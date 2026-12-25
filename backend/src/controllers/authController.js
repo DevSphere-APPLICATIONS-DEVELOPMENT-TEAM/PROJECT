@@ -159,6 +159,12 @@ const login = async (req, res) => {
       });
     }
 
+    if (user.isSuspended) {
+      return res.status(403).json({
+        message: 'Your account has been suspended. Contact the administrator.'
+      });
+    }
+
     const token = generateToken(user);
 
     res.status(200).json({
