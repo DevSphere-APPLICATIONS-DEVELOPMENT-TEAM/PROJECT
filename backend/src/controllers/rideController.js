@@ -394,7 +394,7 @@ const submitSafetyReport = async (req, res) => {
     const ride = await Ride.findById(req.params.id);
     if (!ride) return res.status(404).json({ message: 'Ride not found.' });
     const isDriver = String(ride.driverId) === String(req.user.id);
-    const booking = isDriver ? null : await Booking.findOne({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'] } }).select('_id');
+    const booking = isDriver ? null : await Booking.findOne({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW', 'booked', 'in_progress', 'completed', 'no_show'] } }).select('_id');
     if (!isDriver && !booking) return res.status(403).json({ message: 'Only a ride participant can report a safety issue.' });
     ride.safetyReports.push({ reporterId: req.user.id, message });
     await ride.save();

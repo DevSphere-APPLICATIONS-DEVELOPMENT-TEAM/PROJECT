@@ -16,6 +16,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { API_URL } from "../constants/api";
 import BackButton from "../components/BackButton";
 import LogoutButton from "../components/LogoutButton";
+import ReportedUsers from "../components/ReportedUsers";
 
 type Application = {
   _id: string;
@@ -265,6 +266,8 @@ export default function AdminDashboard() {
             </View>
           ))
         )}
+
+        <ReportedUsers />
 
         <LogoutButton />
       </ScrollView>
