@@ -15,6 +15,7 @@ import {
 import { useFocusEffect, useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import NavBar from "../components/NavBar";
+import PushNotificationButton from "../components/PushNotificationButton";
 import { API_URL } from "../constants/api";
 import {
   displayDepartureDate,
@@ -343,6 +344,7 @@ export default function ActivityScreen() {
         <View style={styles.header}>
           <Text style={styles.title}>Activity</Text>
           <Text style={styles.subtitle}>Manage your booked and published rides</Text>
+          <PushNotificationButton />
         </View>
 
         {loading ? (

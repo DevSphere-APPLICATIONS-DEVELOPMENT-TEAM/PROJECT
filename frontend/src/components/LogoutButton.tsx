@@ -9,6 +9,7 @@ import {
 } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
+import { disablePushNotifications } from "../utils/pushNotifications";
 
 export default function LogoutButton() {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function LogoutButton() {
 
   const confirmLogout = async () => {
     try {
+      await disablePushNotifications().catch(() => {});
       await AsyncStorage.multiRemove([
         "token",
         "user",

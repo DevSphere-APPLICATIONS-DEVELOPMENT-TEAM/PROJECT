@@ -4,6 +4,7 @@ const User = require('../models/User');
 const DriverApplication = require('../models/DriverApplication');
 const { SEAT_IDS, releaseLocksForCancellation, resolveEnabledSeatIds, ensureSeatLocksSeeded, buildSeatSnapshot } = require('../services/seatLockService');
 const { emitSeatUpdated } = require('../socket/socketBus');
+const { notifyUser } = require('../services/pushService');
 
 const bookRide = async (req, res) => {
   try {
@@ -224,6 +225,16 @@ const respondToBooking = async (req, res) => {
     } else return res.status(400).json({ message: 'Choose accept, decline, or counter.' });
 
     await booking.save();
+    if (isDriver) {
+      const route = `${booking.rideId.pickup} to ${booking.rideId.destination}`;
+      const [title, body] = booking.status === 'approved_pending_payment'
+        ? ['Booking accepted', `Your driver accepted your booking: ${route}.`]
+        : booking.status === 'rejected'
+          ? ['Booking declined', `Your driver declined your request: ${route}.`]
+          : ['New fare offer', `Your driver offered RM ${booking.currentFare.toFixed(2)}: ${route}.`];
+      // Not awaited, so a slow push service does not delay the driver.
+      notifyUser(booking.passengerId, { title, body, url: '/activity' });
+    }
     return res.status(200).json({ booking });
   } catch (error) { return res.status(500).json({ message: error.message }); }
 };

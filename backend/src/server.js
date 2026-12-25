@@ -29,6 +29,7 @@ app.use('/api/bookings', bookingRoutes);
 app.put('/api/driver/qr', authMiddleware, updateDuitNowQr);
 app.use('/api/locations', locationRoutes);
 app.use('/api/messages', messageRoutes);
+app.use('/api/push', require('./routes/pushRoutes'));
 
 app.get('/', (req, res) => {
   res.send('Carpool API is running');
