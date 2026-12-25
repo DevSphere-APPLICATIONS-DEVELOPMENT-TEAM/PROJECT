@@ -370,7 +370,7 @@ const confirmCashCollection = async (req, res) => {
     const booking = await Booking.findById(req.params.id).populate('rideId');
     if (!booking) return res.status(404).json({ message: 'Booking not found.' });
     if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can confirm cash collection.' });
-    if (booking.status !== 'COMPLETED' || booking.payment_method !== 'CASH' || booking.payment_status !== 'UNPAID') {
+    if (!['completed', 'COMPLETED'].includes(booking.status) || booking.payment_method !== 'CASH' || booking.payment_status !== 'UNPAID') {
       return res.status(409).json({ message: 'Cash can be confirmed after the trip is complete.' });
     }
     booking.payment_status = 'PAID';
@@ -389,7 +389,7 @@ const submitBookingReview = async (req, res) => {
     if (comment.length > 1000) return res.status(400).json({ message: 'Review comments must be 1000 characters or fewer.' });
     const booking = await Booking.findOne({ _id: req.params.id, passengerId: req.user.id });
     if (!booking) return res.status(404).json({ message: 'Booking not found.' });
-    if (booking.status !== 'COMPLETED') return res.status(409).json({ message: 'You can review the driver after the trip is complete.' });
+    if (!['completed', 'COMPLETED'].includes(booking.status)) return res.status(409).json({ message: 'You can review the driver after the trip is complete.' });
     if (booking.review?.submittedAt) return res.status(409).json({ message: 'A review has already been submitted for this trip.' });
     booking.review = { rating, comment, submittedAt: new Date() };
     await booking.save();
@@ -408,7 +408,7 @@ const submitPassengerReview = async (req, res) => {
     const booking = await Booking.findById(req.params.id).populate('rideId');
     if (!booking) return res.status(404).json({ message: 'Booking not found.' });
     if (String(booking.rideId.driverId) !== String(req.user.id)) return res.status(403).json({ message: 'Only this ride’s driver can review the passenger.' });
-    if (booking.status !== 'COMPLETED') return res.status(409).json({ message: 'You can review the passenger after the trip is complete.' });
+    if (!['completed', 'COMPLETED'].includes(booking.status)) return res.status(409).json({ message: 'You can review the passenger after the trip is complete.' });
     if (booking.passengerReview?.submittedAt) return res.status(409).json({ message: 'A passenger review has already been submitted for this trip.' });
     booking.passengerReview = { rating, comment, submittedAt: new Date() };
     await booking.save();
