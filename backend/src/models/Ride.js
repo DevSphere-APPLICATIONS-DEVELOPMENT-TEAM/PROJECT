@@ -122,6 +122,12 @@ const rideSchema = new mongoose.Schema(
       updatedAt: { type: Date, default: null },
     },
 
+    safetyReports: [{
+      reporterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+      message: { type: String, required: true, maxlength: 1000 },
+      createdAt: { type: Date, default: Date.now },
+    }],
+
     adminRemarks: {
       type: String,
       default: '',

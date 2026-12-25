@@ -387,7 +387,25 @@ const getLiveLocation = async (req, res) => {
   }
 };
 
+const submitSafetyReport = async (req, res) => {
+  try {
+    const message = String(req.body?.message || '').trim();
+    if (message.length < 5 || message.length > 1000) return res.status(400).json({ message: 'Describe the safety issue in 5 to 1000 characters.' });
+    const ride = await Ride.findById(req.params.id);
+    if (!ride) return res.status(404).json({ message: 'Ride not found.' });
+    const isDriver = String(ride.driverId) === String(req.user.id);
+    const booking = isDriver ? null : await Booking.findOne({ rideId: ride._id, passengerId: req.user.id, status: { $in: ['APPROVED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'NO_SHOW'] } }).select('_id');
+    if (!isDriver && !booking) return res.status(403).json({ message: 'Only a ride participant can report a safety issue.' });
+    ride.safetyReports.push({ reporterId: req.user.id, message });
+    await ride.save();
+    return res.status(201).json({ message: 'Safety report saved.', report: ride.safetyReports[ride.safetyReports.length - 1] });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Unable to save safety report.' });
+  }
+};
+
 module.exports = {
+  submitSafetyReport,
   updateTripStatus,
   updateLiveLocation,
   getLiveLocation,
